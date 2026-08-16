@@ -1,0 +1,83 @@
+# Taskfile for KILLICE. Run `task --list` to see all tasks.
+#
+# Why Taskfile instead of make: this project is developed on native Windows
+# 11 with no WSL. `task` ships as a single Go binary and its runner
+# (mvdan/sh) interprets a POSIX-like shell itself, so the Unix-style command
+# lines below work the same in PowerShell, cmd, and on Linux CI. No bash
+# or WSL required. Install: https://taskfile.dev/installation/
+#
+# Prerequisites (not yet verified installed in this environment):
+#   terraform >= 1.9   https://developer.hashicorp.com/terraform/downloads
+#   aws-cli v2          https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html
+#   python 3.12+         only needed for local Lambda unit tests
+# Optional, used by `task lint` if present on PATH: tflint, checkov
+
+version: '3'
+
+vars:
+  MODULES: modules/detection modules/orchestrator modules/remediation-s3-public-access modules/remediation-ec2-default-sg
+  EXAMPLE: examples/single-account
+
+tasks:
+  default:
+    cmds:
+      - task --list
+
+  fmt:
+    desc: Format all Terraform files recursively.
+    cmds:
+      - terraform fmt -recursive
+
+  fmt:check:
+    desc: Check formatting without writing changes (CI-safe).
+    cmds:
+      - terraform fmt -recursive -check -diff
+
+  init:
+    desc: terraform init in every module and the example composition.
+    cmds:
+      - for: { var: MODULES, split: ' ' }
+        cmd: terraform -chdir={{.ITEM}} init -backend=false
+      - terraform -chdir={{.EXAMPLE}} init
+
+  validate:
+    desc: terraform validate in every module and the example composition.
+    deps: [init]
+    cmds:
+      - for: { var: MODULES, split: ' ' }
+        cmd: terraform -chdir={{.ITEM}} validate
+      - terraform -chdir={{.EXAMPLE}} validate
+
+  lint:
+    desc: Run tflint and checkov if installed (both optional, skipped with a warning otherwise).
+    cmds:
+      - cmd: tflint --recursive
+        ignore_error: true
+      - cmd: checkov -d . --quiet
+        ignore_error: true
+
+  test:
+    desc: Run native `terraform test` suites (1.6+) for every module that has one.
+    cmds:
+      - for: { var: MODULES, split: ' ' }
+        cmd: terraform -chdir={{.ITEM}} test
+
+  plan:
+    desc: Plan the single-account example. Never applies.
+    dir: '{{.EXAMPLE}}'
+    cmds:
+      - terraform plan -out=tfplan
+
+  clean:
+    desc: Remove local .terraform directories, plan files, and Lambda build artifacts.
+    cmds:
+      - for: { var: MODULES, split: ' ' }
+        cmd: rm -rf {{.ITEM}}/.terraform {{.ITEM}}/build
+      - rm -rf {{.EXAMPLE}}/.terraform {{.EXAMPLE}}/tfplan
+
+  check:
+    desc: fmt:check + validate + lint, the pre-commit bundle.
+    cmds:
+      - task: fmt:check
+      - task: validate
+      - task: lint

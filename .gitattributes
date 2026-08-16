@@ -1,0 +1,20 @@
+# Enforce LF line endings repo-wide. This project is developed on native
+# Windows 11 (no WSL); without this, editors/tools can silently introduce
+# CRLF, which breaks Lambda zip packaging determinism and produces noisy
+# Terraform/git diffs.
+* text=auto eol=lf
+
+# Explicit for the file types this repo actually contains.
+*.tf     text eol=lf
+*.tfvars text eol=lf
+*.py     text eol=lf
+*.md     text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+*.json   text eol=lf
+*.sh     text eol=lf
+
+# Binary — never touch line endings.
+*.zip binary
+*.png binary
+*.ico binary

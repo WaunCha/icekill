@@ -1,0 +1,43 @@
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfplan.json
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Keep lockfiles committed intentionally (per-module), do not ignore:
+# .terraform.lock.hcl
+
+# Local variable files that may carry account-specific values
+*.auto.tfvars
+!example.auto.tfvars
+
+# Lambda build artifacts (zipped at deploy time, not committed)
+**/build/
+*.zip
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+
+# Editor / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Task
+.task/
