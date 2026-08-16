@@ -1,0 +1,82 @@
+# Native terraform test (1.6+), mocked aws provider (1.7+), command = plan
+# throughout. templatefile() runs for real (it's a local function, not a
+# provider call), so these assertions exercise the actual rendered
+# document content, not a mock.
+#
+# Not yet run in this environment: terraform was not found on PATH when
+# this repo was scaffolded (see CLAUDE.md "Tooling availability").
+#
+# Run from this module's directory:
+#   terraform test
+
+mock_provider "aws" {}
+
+run "resources_follow_naming_convention" {
+  command = plan
+
+  variables {
+    environment = "test"
+  }
+
+  assert {
+    condition     = aws_ssm_document.ec2_default_sg.name == "killice-test-remediate-ec2-2"
+    error_message = "SSM document name should follow the killice-<environment>-remediate-ec2-2 convention"
+  }
+
+  assert {
+    condition     = aws_iam_role.ec2_default_sg_automation.name == "killice-test-remediate-ec2-2"
+    error_message = "IAM role name should match the document name"
+  }
+}
+
+run "document_is_an_automation_document" {
+  command = plan
+
+  assert {
+    condition     = aws_ssm_document.ec2_default_sg.document_type == "Automation"
+    error_message = "This must be an Automation document, not a Command document"
+  }
+}
+
+run "document_content_calls_the_expected_ec2_apis" {
+  command = plan
+
+  assert {
+    condition     = strcontains(aws_ssm_document.ec2_default_sg.content, "DescribeSecurityGroups")
+    error_message = "Document must read the group's current rules before revoking them"
+  }
+
+  assert {
+    condition     = strcontains(aws_ssm_document.ec2_default_sg.content, "RevokeSecurityGroupIngress")
+    error_message = "Document must revoke ingress rules"
+  }
+
+  assert {
+    condition     = strcontains(aws_ssm_document.ec2_default_sg.content, "RevokeSecurityGroupEgress")
+    error_message = "Document must revoke egress rules"
+  }
+
+  assert {
+    condition     = !strcontains(aws_ssm_document.ec2_default_sg.content, "AuthorizeSecurityGroup")
+    error_message = "Document must only ever remove rules, never add them"
+  }
+}
+
+run "iam_policy_scopes_revoke_to_security_groups_only" {
+  command = plan
+
+  assert {
+    condition     = strcontains(data.aws_iam_policy_document.ec2_default_sg_automation.json, "security-group/*")
+    error_message = "Revoke* actions should be scoped to the security-group resource type"
+  }
+
+  assert {
+    condition     = !strcontains(data.aws_iam_policy_document.ec2_default_sg_automation.json, "ec2:*")
+    error_message = "Automation role must not have a wildcard ec2:* action"
+  }
+
+  assert {
+    condition     = !strcontains(data.aws_iam_policy_document.ec2_default_sg_automation.json, "AuthorizeSecurityGroup")
+    error_message = "Automation role must never be able to add rules, only revoke them"
+  }
+}

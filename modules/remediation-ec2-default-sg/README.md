@@ -1,15 +1,74 @@
 # modules/remediation-ec2-default-sg
 
-**Status:** planned, not yet implemented (see [docs/plan-phase1.md](../../docs/plan-phase1.md)).
-
 SSM Automation document implementing the real fix for Security Hub control
 **EC2.2** (the VPC default security group should not allow inbound or
 outbound traffic). Written and deployed in Phase 1, but not wired to the
 orchestrator Lambda; nothing invokes it yet. Invocation is a Phase 2+
-(`contain`/`auto` mode) concern.
+(`contain`/`auto` mode) concern. Full contract:
+[docs/plan-phase1.md](../../docs/plan-phase1.md) §4.4,
+[CLAUDE.md](../../CLAUDE.md).
 
-Expected contents once implemented: `main.tf` (`aws_ssm_document`,
-execution `aws_iam_role`/policy scoped to
-`ec2:RevokeSecurityGroupIngress`/`ec2:RevokeSecurityGroupEgress`/
-`ec2:DescribeSecurityGroups`), `variables.tf`, `outputs.tf`, `versions.tf`,
-`documents/ec2-default-sg.yaml`.
+## Contents
+
+- `main.tf`: `aws_ssm_document`, execution `aws_iam_role`/policy.
+- `variables.tf`, `outputs.tf`, `versions.tf`
+- `documents/ec2-default-sg.yaml.tpl`: the Automation document itself,
+  rendered via `templatefile()` so the IAM role's ARN (only known at
+  apply time) can be baked in as the `AutomationAssumeRole` parameter's
+  default.
+- `tests/remediation-ec2-default-sg.tftest.hcl`: native `terraform test`
+  using a mocked `aws` provider.
+
+## What the document does
+
+1. Describes the security group to get its current `IpPermissions` and
+   `IpPermissionsEgress`. The EC2 API has no "revoke all" call; you have
+   to describe first, then revoke the exact rule sets returned.
+2. Revokes every ingress rule found, then every egress rule found. Both
+   steps use `onFailure: Continue`, because `RevokeSecurityGroupIngress`/
+   `Egress` reject a call with an empty rule list, which happens when the
+   group already has no rules in that direction (already EC2.2-compliant,
+   not an actual failure).
+3. Describes the group again, for evidence the rules are gone.
+
+The document only ever removes rules. Its IAM role has no
+`AuthorizeSecurityGroup*` permission at all.
+
+## Inputs
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | string | `"dev"` | Used in resource naming and tags. |
+
+## Outputs
+
+| Name | Description |
+|---|---|
+| `automation_document_name` | |
+| `automation_document_arn` | |
+| `automation_role_arn` | Exposed so a later phase can wire the orchestrator to invoke this without re-deriving the role. |
+
+## Testing it manually
+
+The document is deployed standalone and can be invoked directly, against
+a real (ideally throwaway) default security group:
+
+```bash
+aws ssm start-automation-execution \
+  --document-name killice-dev-remediate-ec2-2 \
+  --parameters GroupId=sg-0123456789abcdef0
+```
+
+A Security Hub EC2.2 finding's `Resources[0].Id` is the group's ARN
+(`arn:aws:ec2:region:account:security-group/sg-...`); extract the
+`sg-...` portion to get `GroupId`.
+
+## Running the tests
+
+Terraform was not confirmed on PATH when this module was written (see
+CLAUDE.md "Tooling availability"). Once it is:
+
+```bash
+terraform init
+terraform test
+```
