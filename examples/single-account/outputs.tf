@@ -1,0 +1,24 @@
+output "orchestrator_lambda_function_name" {
+  description = "Name of the orchestrator Lambda function. Find it in the console or tail its logs to see what it would do."
+  value       = module.orchestrator.lambda_function_name
+}
+
+output "orchestrator_log_group_name" {
+  description = "CloudWatch Logs group the orchestrator writes its structured decision logs to."
+  value       = module.orchestrator.log_group_name
+}
+
+output "detection_event_rule_name" {
+  description = "Name of the EventBridge rule matching S3.8 and EC2.2 finding-import events."
+  value       = module.detection.event_rule_name
+}
+
+output "s3_remediation_document_name" {
+  description = "Name of the SSM Automation document that fixes S3.8. Not invoked automatically in Phase 1; see modules/remediation-s3-public-access/README.md to run it manually."
+  value       = module.remediation_s3_public_access.automation_document_name
+}
+
+output "ec2_remediation_document_name" {
+  description = "Name of the SSM Automation document that fixes EC2.2. Not invoked automatically in Phase 1; see modules/remediation-ec2-default-sg/README.md to run it manually."
+  value       = module.remediation_ec2_default_sg.automation_document_name
+}
