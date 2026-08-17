@@ -2,11 +2,12 @@
 
 SSM Automation document implementing the real fix for Security Hub control
 **EC2.2** (the VPC default security group should not allow inbound or
-outbound traffic). Written and deployed in Phase 1, but not wired to the
-orchestrator Lambda; nothing invokes it yet. Invocation is a Phase 2+
-(`contain`/`auto` mode) concern. Full contract:
+outbound traffic). Deployed standalone; `modules/orchestrator` invokes it
+when `remediation_mode` is `contain` and `automation_documents` maps
+`"EC2.2"` to this document's name (see `examples/single-account` for the
+wiring). Also invocable manually, for testing. Full contract:
 [docs/plan-phase1.md](../../docs/plan-phase1.md) §4.4,
-[CLAUDE.md](../../CLAUDE.md).
+[docs/plan-phase2.md](../../docs/plan-phase2.md), [CLAUDE.md](../../CLAUDE.md).
 
 ## Contents
 
@@ -50,8 +51,8 @@ The document only ever removes rules. Its IAM role has no
 
 ## Testing it manually
 
-The document is deployed standalone and can be invoked directly, against
-a real (ideally throwaway) default security group:
+Independent of the orchestrator, the document can be invoked directly,
+against a real (ideally throwaway) default security group:
 
 ```bash
 aws ssm start-automation-execution \

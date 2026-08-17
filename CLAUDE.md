@@ -20,9 +20,12 @@ the Lambda thin and auditable, and lets remediation logic be reviewed,
 tested, and invoked (eventually manually, later automatically) independent
 of the detection wiring.
 
-**Current phase:** Phase 1 only. Single AWS account, `detect` mode. Full
-scope and rationale: [docs/plan-phase1.md](docs/plan-phase1.md). Do not
-build ahead of the approved phase. See "Scope discipline" below.
+**Current phase:** Phase 2. Single AWS account. `detect` mode logs only;
+`contain` mode really invokes the matching SSM Automation document;
+`auto` mode is still unimplemented. Full scope and rationale:
+[docs/plan-phase1.md](docs/plan-phase1.md) and
+[docs/plan-phase2.md](docs/plan-phase2.md). Do not build ahead of the
+approved phase. See "Scope discipline" below.
 
 ## Module hierarchy and directory layout
 
@@ -32,19 +35,20 @@ composition. Environments and reusable modules are kept separate.
 ```
 killice/
 ├── CLAUDE.md
-├── README.md                          # public-facing narrative, headings only until Phase 1 lands
+├── README.md                          # public-facing narrative
 ├── Taskfile.yml                       # task runner, see "Windows constraints" below
 ├── .gitattributes                     # enforces LF
 ├── .gitignore
 ├── docs/
-│   └── plan-phase1.md                 # the implementation plan for the current phase
+│   ├── plan-phase1.md                 # Phase 1 implementation plan
+│   └── plan-phase2.md                 # Phase 2 implementation plan
 ├── modules/                           # reusable, single-responsibility resource modules
 │   ├── detection/                     # EventBridge rule + Security Hub event pattern
 │   ├── orchestrator/                  # Lambda function + its IAM role/log group
-│   ├── remediation-s3-public-access/  # SSM Automation doc for S3.8 (written, not invoked in Phase 1)
-│   └── remediation-ec2-default-sg/    # SSM Automation doc for EC2.2 (written, not invoked in Phase 1)
+│   ├── remediation-s3-public-access/  # SSM Automation doc for S3.8, invoked in contain mode
+│   └── remediation-ec2-default-sg/    # SSM Automation doc for EC2.2, invoked in contain mode
 └── examples/
-    └── single-account/                # the Phase 1 composition, wires all modules together, deployable
+    └── single-account/                # the composition, wires all modules together, deployable
 ```
 
 Each module under `modules/` is self-contained: `main.tf`, `variables.tf`,
@@ -136,7 +140,7 @@ propose must work in PowerShell as given, or be wrapped through Task.
 
 ```hcl
 variable "remediation_mode" {
-  description = "Controls whether the orchestrator acts on findings. detect: log only, never mutate or invoke SSM. contain/auto: reserved for later phases."
+  description = "Controls whether the orchestrator acts on findings. detect: log only, never mutate or invoke SSM. contain: invokes the matching SSM Automation document for real. auto: reserved for a later phase."
   type        = string
   default     = "detect"
 
@@ -148,16 +152,20 @@ variable "remediation_mode" {
 ```
 
 - Default is `detect` and **must stay `detect`** in every example and
-  composition shipped in Phase 1. Do not change the default without
-  explicit approval. This is the safety rail that keeps the whole
-  pipeline non-mutating while it's under active development.
-- All three values are accepted by validation so the variable's interface
-  is stable across phases. In Phase 1, the Lambda branches on
-  `remediation_mode` but the `contain`/`auto` branches only log a
-  `"not implemented in Phase 1"` warning and return; they never invoke an
-  SSM document. This was a deliberate choice (confirmed) over rejecting
-  `contain`/`auto` at plan time, specifically so Phase 2 doesn't require
-  reshaping the variable's contract.
+  composition. Do not change the default without explicit approval. This
+  is the safety rail that keeps the pipeline non-mutating unless someone
+  deliberately opts into `contain`.
+- `contain` mode is real as of Phase 2: the orchestrator looks up the
+  finding's control ID in `automation_documents` and calls
+  `ssm:StartAutomationExecution` on the matching document. `automation_documents`
+  is cross-validated (Terraform 1.9+) to be non-empty whenever
+  `remediation_mode` isn't `detect`, so a composition can't silently plan
+  `contain` mode with nothing wired to invoke.
+- `auto` mode is still unimplemented: the Lambda logs a `"not
+  implemented"` warning and marks the finding `NOTIFIED`, same as Phase
+  1's placeholder for both non-detect modes. This was a deliberate choice
+  (confirmed) over rejecting `auto` at plan time, so a future phase that
+  implements it doesn't require reshaping the variable's contract.
 
 ## Security Hub finding matching
 
@@ -171,29 +179,45 @@ variable "remediation_mode" {
   adding a `GeneratorId` fallback.
 - Pattern also filters `RecordState = ACTIVE`, `Compliance.Status =
   FAILED`, and `Workflow.Status = NEW`. The last one is what prevents the
-  rule from re-matching a finding the orchestrator already processed.
-- After processing, the orchestrator sets `Workflow.Status = NOTIFIED` via
-  `securityhub:BatchUpdateFindings`, not `RESOLVED`. `NOTIFIED` is
-  factually accurate in `detect` mode (the finding was seen and logged,
-  the underlying misconfiguration is still present); `RESOLVED` would
-  claim a fix that didn't happen. This is what breaks the loop: `NOTIFIED`
-  findings no longer match the `Workflow.Status = NEW` filter.
+  rule from re-matching a finding the orchestrator already processed,
+  for any finding the orchestrator actually updates (see below: not
+  every outcome updates the finding).
 
-## Scope discipline (Phase 1)
+## Workflow status contract
+
+The status the orchestrator sets depends on what actually happened, not
+a single value applied uniformly:
+
+| Outcome | `Workflow.Status` | Why |
+|---|---|---|
+| `detect` mode | `NOTIFIED` | Seen and logged, nothing fixed. `RESOLVED` would claim a fix that didn't happen. |
+| `contain` mode, automation invoked successfully | `RESOLVED` | The misconfiguration is actually fixed now; `NOTIFIED` would understate it. |
+| `contain` mode, automation failed or no document mapped | *(left `NEW`, no `BatchUpdateFindings` call at all)* | Nothing succeeded. Marking it any other status would look like something happened. No retry/alerting exists yet, so `NEW` keeps it visible as needing attention. |
+| `auto` mode (still unimplemented) | `NOTIFIED` | Same placeholder as Phase 1; nothing happened. |
+
+This is what breaks the detection loop for everything except contain-mode
+failures: a `NOTIFIED` or `RESOLVED` finding no longer matches the
+`Workflow.Status = NEW` filter. A finding left `NEW` after a failed
+`contain` attempt is a deliberate exception, not an oversight: see
+`docs/plan-phase2.md` §2.
+
+## Scope discipline (Phase 2)
 
 **In scope**, and only this:
 
 - EventBridge rule for S3.8 and EC2.2 finding-import events
-- Lambda orchestrator: logs intended action, updates workflow status,
-  performs no mutation
-- Two SSM Automation documents (S3.8 fix, EC2.2 fix): written and
-  deployed, never invoked by anything in Phase 1
-- `remediation_mode` variable, defaulting to and effectively pinned at
-  `detect`
+- Lambda orchestrator: `detect` mode logs and marks `NOTIFIED`; `contain`
+  mode invokes the matching SSM Automation document and marks `RESOLVED`
+  on success, leaves `NEW` on failure
+- Two SSM Automation documents (S3.8 fix, EC2.2 fix), invoked by the
+  orchestrator in `contain` mode
+- `remediation_mode` variable: `detect` (default), `contain` (real),
+  `auto` (still a placeholder)
 
 **Out of scope for this repo state.** Do not build, do not stub beyond a
 single roadmap bullet in `README.md`:
 
+- `auto` mode behavior beyond the Phase 1 placeholder
 - Cross-account assume-role
 - Evidence bucket / evidence preservation
 - Step Functions orchestration
@@ -207,13 +231,12 @@ stop and ask. Don't build a "just in case" placeholder module for them.
 
 - `remediation_mode` default (`detect`)
 - The Terraform/provider version pins above
-- The Phase 1 scope boundaries listed above
-- The finding-match field (`SecurityControlId`) and workflow-status target
-  (`NOTIFIED`) decisions
-- Module directory boundaries once Phase 1 implementation is approved and
-  merged
-- The decision to leave the SSM documents unwired (no Lambda -> SSM
-  invocation) in Phase 1
+- The Phase 2 scope boundaries listed above
+- The finding-match field (`SecurityControlId`) decision
+- The workflow status contract in the table above (`RESOLVED` on contain
+  success, leave `NEW` on contain failure, `NOTIFIED` for `detect`/`auto`)
+- Module directory boundaries once implementation is approved and merged
+- The decision that `auto` mode stays an unimplemented placeholder
 
 ## Validation workflow
 
@@ -230,8 +253,8 @@ task plan     # plans examples/single-account only, never applies
 ```
 
 `task check` runs `fmt:check` + `validate` + `lint` as a single pre-commit
-bundle. There is no CI pipeline yet in Phase 1. Adding one is a Phase 2+
-concern, noted in the README roadmap, not built ahead of schedule.
+bundle. There is still no CI pipeline. Adding one is noted in the README
+roadmap, not built ahead of schedule.
 
 Never run `terraform apply` in this repo without a reviewed plan artifact
 and explicit go-ahead. This applies doubly to `examples/single-account`

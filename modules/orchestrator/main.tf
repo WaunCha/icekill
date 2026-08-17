@@ -45,25 +45,48 @@ locals {
   # which use Resource: "*" for this action:
   # https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssecurityhub.html
   # https://github.com/awsdocs/aws-security-hub-user-guide/blob/master/doc_source/finding-update-batchupdatefindings.md
+  #
+  # The SSM statement only gets added when automation_document_arns is
+  # non-empty, so a detect-only deployment that never wires remediation
+  # modules in gets no ssm:StartAutomationExecution permission at all,
+  # not an unused one. No iam:PassRole: the documents embed their
+  # AutomationAssumeRole as a document-level default (see
+  # modules/remediation-*/documents/*.yaml.tpl) and handler.py never
+  # overrides that parameter. PassRole is only required when the caller
+  # explicitly passes a role ARN as an API parameter, not when the role
+  # is embedded in the document's own default. See docs/plan-phase2.md
+  # §3.1 for the source this was checked against.
+  ssm_statements = length(var.automation_document_arns) > 0 ? [
+    {
+      Sid      = "InvokeRemediationAutomations"
+      Effect   = "Allow"
+      Action   = "ssm:StartAutomationExecution"
+      Resource = var.automation_document_arns
+    },
+  ] : []
+
   orchestrator_permissions_policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      {
-        Sid      = "SecurityHubUpdateFindings"
-        Effect   = "Allow"
-        Action   = "securityhub:BatchUpdateFindings"
-        Resource = "*"
-      },
-      # The log group is created by this module (see
-      # aws_cloudwatch_log_group below), so the role only needs to write
-      # to it, not create it.
-      {
-        Sid      = "WriteOwnLogGroup"
-        Effect   = "Allow"
-        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-        Resource = "${aws_cloudwatch_log_group.orchestrator.arn}:*"
-      },
-    ]
+    Statement = concat(
+      [
+        {
+          Sid      = "SecurityHubUpdateFindings"
+          Effect   = "Allow"
+          Action   = "securityhub:BatchUpdateFindings"
+          Resource = "*"
+        },
+        # The log group is created by this module (see
+        # aws_cloudwatch_log_group below), so the role only needs to
+        # write to it, not create it.
+        {
+          Sid      = "WriteOwnLogGroup"
+          Effect   = "Allow"
+          Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+          Resource = "${aws_cloudwatch_log_group.orchestrator.arn}:*"
+        },
+      ],
+      local.ssm_statements
+    )
   })
 }
 
@@ -87,7 +110,7 @@ resource "aws_cloudwatch_log_group" "orchestrator" {
 
 resource "aws_lambda_function" "orchestrator" {
   function_name = "${local.name_prefix}-orchestrator"
-  description   = "KILLICE Phase 1 orchestrator: logs intended remediation for Security Hub findings (S3.8, EC2.2), performs no mutation."
+  description   = "KILLICE orchestrator: logs (detect) or invokes (contain) remediation for Security Hub findings (S3.8, EC2.2)."
   role          = aws_iam_role.orchestrator.arn
   handler       = "handler.lambda_handler"
   runtime       = "python3.12"
@@ -99,8 +122,9 @@ resource "aws_lambda_function" "orchestrator" {
 
   environment {
     variables = {
-      REMEDIATION_MODE = var.remediation_mode
-      LOG_LEVEL        = var.log_level
+      REMEDIATION_MODE     = var.remediation_mode
+      LOG_LEVEL            = var.log_level
+      AUTOMATION_DOCUMENTS = jsonencode(var.automation_documents)
     }
   }
 

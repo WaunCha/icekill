@@ -2,8 +2,7 @@
 
 A multi-account AWS incident response toolkit in Terraform. Security Hub
 raises a finding, EventBridge routes it to a Lambda orchestrator, and the
-orchestrator decides whether to act. Phase 1 (this repo, right now) only
-ever logs what it would do.
+orchestrator decides whether to act, and by how much.
 
 ## Overview
 
@@ -27,25 +26,30 @@ reviewed, tested, and invoked independently of the detection wiring.
 flowchart LR
     SH[Security Hub<br/>finding: S3.8 or EC2.2 FAILED] -->|finding-import event| EB[EventBridge rule<br/>modules/detection]
     EB -->|invoke| L[Lambda orchestrator<br/>modules/orchestrator]
-    L -->|structured log only| CW[CloudWatch Logs]
-    L -->|BatchUpdateFindings<br/>Workflow.Status = NOTIFIED| SH
-    L -.not invoked in Phase 1.-> SSMS[SSM Automation: S3.8 fix<br/>modules/remediation-s3-public-access]
-    L -.not invoked in Phase 1.-> SSME[SSM Automation: EC2.2 fix<br/>modules/remediation-ec2-default-sg]
+    L -->|detect mode: log only| CW[CloudWatch Logs]
+    L -->|Workflow.Status = NOTIFIED / RESOLVED| SH
+    L -->|contain mode only| SSMS[SSM Automation: S3.8 fix<br/>modules/remediation-s3-public-access]
+    L -->|contain mode only| SSME[SSM Automation: EC2.2 fix<br/>modules/remediation-ec2-default-sg]
 ```
 
-The dotted lines are the point of Phase 1: the SSM Automation documents
-exist and are deployed, but nothing calls them yet.
+`remediation_mode` controls which of those last two edges are live. In
+`detect` mode (the default) the orchestrator never calls either document;
+in `contain` mode it does.
 
 ## Status
 
-**Phase 1 complete.** Single AWS account, `detect` mode only. Every
-module in this repo is written, tested (native `terraform test` and
-Python `unittest`, both mocked, neither run against a real AWS account
-yet), and wired together in `examples/single-account`. Full design
-rationale: [docs/plan-phase1.md](docs/plan-phase1.md).
+**Phase 2 complete.** Single AWS account. `detect` mode logs only;
+`contain` mode really invokes the matching SSM Automation document;
+`auto` mode is still an unimplemented placeholder. Every module is
+written, tested for real (not just reviewed), and wired together in
+`examples/single-account`. Full design rationale:
+[docs/plan-phase1.md](docs/plan-phase1.md),
+[docs/plan-phase2.md](docs/plan-phase2.md).
 
-Nothing in this repo mutates AWS resources. The orchestrator logs and
-marks findings `NOTIFIED`; that's the extent of what it does right now.
+The default deployment (`remediation_mode = "detect"`) mutates nothing.
+Switching to `contain` mode is a deliberate opt-in into real changes;
+read [CLAUDE.md](CLAUDE.md)'s workflow status contract before doing that
+against an account you care about.
 
 ## Prerequisites
 
@@ -70,8 +74,7 @@ terraform apply -var="region=us-east-1"
 ```
 
 See [examples/single-account/README.md](examples/single-account/README.md)
-for a full walkthrough, including how to trigger a finding and watch
-`detect` mode respond to it.
+for a full walkthrough of both `detect` and `contain` mode.
 
 ## Configuration
 
@@ -79,17 +82,17 @@ for a full walkthrough, including how to trigger a finding and watch
 |---|---|---|
 | `region` | (required) | AWS region to deploy into. No default, on purpose. |
 | `environment` | `"dev"` | Used in resource naming and tags across every module. |
-| `remediation_mode` | `"detect"` | `detect`, `contain`, or `auto`. Must stay `detect` in Phase 1. |
+| `remediation_mode` | `"detect"` | `detect` (log only), `contain` (really remediate), or `auto` (not yet implemented). |
 | `lambda_log_retention_days` | `30` | CloudWatch Logs retention for the orchestrator. |
 
 ## Modules
 
 | Module | What it does |
 |---|---|
-| [modules/orchestrator](modules/orchestrator) | Lambda function that parses Security Hub findings, logs the action it would take, and marks the finding `NOTIFIED`. |
+| [modules/orchestrator](modules/orchestrator) | Lambda function that parses Security Hub findings; logs (detect) or invokes (contain) the matching remediation. |
 | [modules/detection](modules/detection) | EventBridge rule matching S3.8/EC2.2 finding-import events, invokes the orchestrator. |
-| [modules/remediation-s3-public-access](modules/remediation-s3-public-access) | SSM Automation document that fixes S3.8. Deployed, not invoked. |
-| [modules/remediation-ec2-default-sg](modules/remediation-ec2-default-sg) | SSM Automation document that fixes EC2.2. Deployed, not invoked. |
+| [modules/remediation-s3-public-access](modules/remediation-s3-public-access) | SSM Automation document that fixes S3.8. Invoked by the orchestrator in `contain` mode. |
+| [modules/remediation-ec2-default-sg](modules/remediation-ec2-default-sg) | SSM Automation document that fixes EC2.2. Invoked by the orchestrator in `contain` mode. |
 
 `examples/single-account` is the composition wiring all four together for
 one account.
@@ -98,38 +101,51 @@ one account.
 
 | Control | Description | Status |
 |---|---|---|
-| S3.8 | S3 Block Public Access should be enabled | Detected, fix written, not auto-invoked |
-| EC2.2 | VPC default security group should not allow inbound or outbound traffic | Detected, fix written, not auto-invoked |
+| S3.8 | S3 Block Public Access should be enabled | Detected, fix invoked in `contain` mode |
+| EC2.2 | VPC default security group should not allow inbound or outbound traffic | Detected, fix invoked in `contain` mode |
 
 More controls are a matter of adding another `modules/remediation-*`
-module and extending the detection module's event pattern, not a
-structural change.
+module, extending the detection module's event pattern, and adding an
+entry to the orchestrator's `automation_documents` map, not a structural
+change.
 
 ## Remediation Modes
 
-`remediation_mode` accepts three values. Phase 1 only implements one of
-them for real:
-
-- **`detect`** (default, and the only mode Phase 1 acts on): logs the
-  action that would be taken, marks the finding `NOTIFIED`, mutates
-  nothing.
-- **`contain`**: reserved for Phase 2. Currently logs `"not implemented
-  in Phase 1"` and still mutates nothing.
-- **`auto`**: reserved for a later phase. Same behavior as `contain` for
-  now.
+- **`detect`** (default): logs the action that would be taken, marks the
+  finding `NOTIFIED`, mutates nothing.
+- **`contain`**: invokes the matching SSM Automation document for real.
+  Marks the finding `RESOLVED` on success. On failure (no document
+  configured for the control, or the SSM call itself errors), leaves the
+  finding `NEW` rather than mark it with a status that would misrepresent
+  what happened.
+- **`auto`**: still reserved for a later phase. Same placeholder as
+  `detect`'s non-implementation used to be: logs `"not implemented"`,
+  marks `NOTIFIED`, mutates nothing.
 
 ## Security Model
 
-- The orchestrator's IAM role can call `securityhub:BatchUpdateFindings`
-  and write to its own CloudWatch Logs group. Nothing else. No
-  `ssm:StartAutomationExecution` permission exists anywhere in Phase 1.
+- The orchestrator's IAM role can always call
+  `securityhub:BatchUpdateFindings` and write to its own CloudWatch Logs
+  group. It gets `ssm:StartAutomationExecution`, scoped to exactly the
+  remediation documents wired in, only when at least one is; a
+  detect-only deployment that never wires remediation modules in has no
+  SSM permission at all. No `iam:PassRole` anywhere: the SSM documents
+  embed their execution role as a document-level default, and the
+  orchestrator never overrides it.
 - Each remediation module's IAM role is scoped to exactly the API calls
   its own SSM document makes. The EC2.2 role has no
   `AuthorizeSecurityGroup*` permission at all, since it only ever removes
   rules.
-- The orchestrator sets a finding's workflow status to `NOTIFIED`, never
-  `RESOLVED`. `NOTIFIED` is accurate in `detect` mode: the finding was
-  seen and logged, not fixed.
+- Workflow status reflects what actually happened, not a single value
+  applied uniformly:
+
+  | Outcome | Status |
+  |---|---|
+  | `detect` mode | `NOTIFIED` |
+  | `contain` mode, succeeded | `RESOLVED` |
+  | `contain` mode, failed | left `NEW`, no update at all |
+  | `auto` mode (placeholder) | `NOTIFIED` |
+
 - Full rationale in [CLAUDE.md](CLAUDE.md).
 
 ## Testing
@@ -143,11 +159,11 @@ python -m unittest modules.orchestrator.tests.test_handler -v
 
 Every module ships its own `tests/*.tftest.hcl` using a mocked `aws`
 provider, no real credentials required. The orchestrator's Lambda handler
-has a matching Python `unittest` suite that mocks the Security Hub
-client. All of it has actually been run (terraform 1.15.8, python
-3.12.10), not just reviewed: 17/17 `terraform test` runs pass across the
-four modules, 10/10 Python unit tests pass. Doing so surfaced two real
-bugs a manual review had missed; see the comments in
+has a matching Python `unittest` suite that mocks the Security Hub and
+SSM clients. All of it has actually been run (terraform 1.15.8, python
+3.12.10), not just reviewed: 21/21 `terraform test` runs pass across the
+four modules, 14/14 Python unit tests pass. Doing so surfaced real bugs a
+manual review had missed, more than once; see the comments in
 `modules/orchestrator/main.tf` and the affected `tests/*.tftest.hcl`
 files for what they were.
 
@@ -158,15 +174,13 @@ commands above directly until that's sorted out.
 
 ## Roadmap
 
-- Phase 2: wire `contain` mode, orchestrator invokes the SSM Automation
-  documents for real.
 - Phase 3: cross-account assume-role, one pipeline covering an
   organization instead of a single account.
 - Phase 4: evidence bucket and preservation step ahead of any
   remediation.
-- Later: Step Functions if the orchestration outgrows a single Lambda;
-  EC2 isolation and credential-revocation actions as additional
-  remediation modules.
+- Later: `auto` mode; Step Functions if the orchestration outgrows a
+  single Lambda; EC2 isolation and credential-revocation actions as
+  additional remediation modules.
 
 ## Contributing
 

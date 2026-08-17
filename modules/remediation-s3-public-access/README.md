@@ -1,11 +1,12 @@
 # modules/remediation-s3-public-access
 
 SSM Automation document implementing the real fix for Security Hub control
-**S3.8** (S3 Block Public Access should be enabled). Written and deployed
-in Phase 1, but not wired to the orchestrator Lambda; nothing invokes it
-yet. Invocation is a Phase 2+ (`contain`/`auto` mode) concern. Full
-contract: [docs/plan-phase1.md](../../docs/plan-phase1.md) §4.3,
-[CLAUDE.md](../../CLAUDE.md).
+**S3.8** (S3 Block Public Access should be enabled). Deployed standalone;
+`modules/orchestrator` invokes it when `remediation_mode` is `contain`
+and `automation_documents` maps `"S3.8"` to this document's name (see
+`examples/single-account` for the wiring). Also invocable manually, for
+testing. Full contract: [docs/plan-phase1.md](../../docs/plan-phase1.md) §4.3,
+[docs/plan-phase2.md](../../docs/plan-phase2.md), [CLAUDE.md](../../CLAUDE.md).
 
 ## Contents
 
@@ -44,8 +45,8 @@ contract: [docs/plan-phase1.md](../../docs/plan-phase1.md) §4.3,
 
 ## Testing it manually
 
-The document is deployed standalone and can be invoked directly, against
-a real (ideally throwaway) bucket:
+Independent of the orchestrator, the document can be invoked directly,
+against a real (ideally throwaway) bucket:
 
 ```bash
 aws ssm start-automation-execution \

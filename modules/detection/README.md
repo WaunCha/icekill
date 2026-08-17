@@ -1,8 +1,8 @@
 # modules/detection
 
 EventBridge rule that matches Security Hub finding-import events for the
-two Phase 1 controls (S3.8, EC2.2) and invokes the orchestrator Lambda.
-Full contract: [docs/plan-phase1.md](../../docs/plan-phase1.md) §4.1,
+two controls this repo covers (S3.8, EC2.2) and invokes the orchestrator
+Lambda. Full contract: [docs/plan-phase1.md](../../docs/plan-phase1.md) §4.1,
 [CLAUDE.md](../../CLAUDE.md).
 
 ## Contents

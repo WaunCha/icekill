@@ -1,11 +1,20 @@
 # modules/orchestrator
 
 Lambda function invoked by `modules/detection`'s EventBridge rule. Parses
-the incoming Security Hub finding, logs the action it would take, and
-updates the finding's workflow status to `NOTIFIED` so it does not
-re-trigger. Performs no infrastructure mutation in Phase 1 regardless of
-`remediation_mode`. Full contract: [docs/plan-phase1.md](../../docs/plan-phase1.md) §4.2,
-[CLAUDE.md](../../CLAUDE.md).
+the incoming Security Hub finding and, depending on `remediation_mode`:
+
+- `detect`: logs the action it would take, marks the finding `NOTIFIED`.
+  Never mutates anything.
+- `contain`: invokes the matching SSM Automation document for real
+  (`modules/remediation-s3-public-access` for S3.8,
+  `modules/remediation-ec2-default-sg` for EC2.2). Marks the finding
+  `RESOLVED` on success; leaves it `NEW` on failure (no automation
+  document configured for the control, or the SSM call itself errors).
+- `auto`: still an unimplemented placeholder, same as Phase 1. Logs "not
+  implemented", marks `NOTIFIED`, mutates nothing.
+
+Full contract: [docs/plan-phase1.md](../../docs/plan-phase1.md) §4.2,
+[docs/plan-phase2.md](../../docs/plan-phase2.md), [CLAUDE.md](../../CLAUDE.md).
 
 ## Contents
 
@@ -14,8 +23,8 @@ re-trigger. Performs no infrastructure mutation in Phase 1 regardless of
 - `variables.tf`, `outputs.tf`, `versions.tf`
 - `src/handler.py`: the handler itself, boto3 and stdlib only.
 - `tests/test_handler.py`: Python unit tests (`unittest`, no third-party
-  test dependencies), mocks the Security Hub client, makes no real AWS
-  calls.
+  test dependencies), mocks the Security Hub and SSM clients, makes no
+  real AWS calls.
 - `tests/orchestrator.tftest.hcl`: native `terraform test` using a mocked
   `aws` provider, no real credentials required.
 
@@ -24,7 +33,9 @@ re-trigger. Performs no infrastructure mutation in Phase 1 regardless of
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | string | `"dev"` | Used in resource naming and tags. |
-| `remediation_mode` | string | `"detect"` | `detect`, `contain`, or `auto`. Must stay `detect` in Phase 1; see CLAUDE.md. |
+| `remediation_mode` | string | `"detect"` | `detect`, `contain`, or `auto`. Must stay `detect` in every default deployment; see CLAUDE.md. |
+| `automation_documents` | map(string) | `{}` | Control ID to SSM Automation document name (e.g. `{"S3.8" = "killice-dev-remediate-s3-8"}`). Required non-empty when `remediation_mode` isn't `detect`. |
+| `automation_document_arns` | list(string) | `[]` | The same documents' ARNs, for IAM policy scoping only. |
 | `log_level` | string | `"INFO"` | Python logging level. |
 | `lambda_log_retention_days` | number | `30` | CloudWatch Logs retention for the orchestrator's log group. |
 | `lambda_timeout_seconds` | number | `30` | Lambda timeout. |
@@ -39,13 +50,26 @@ re-trigger. Performs no infrastructure mutation in Phase 1 regardless of
 | `iam_role_arn` | |
 | `log_group_name` | |
 
+## IAM
+
+`securityhub:BatchUpdateFindings` and its own log group, always.
+`ssm:StartAutomationExecution`, scoped to exactly the ARNs in
+`automation_document_arns`, only when that list is non-empty: a
+`detect`-only deployment that never wires remediation modules in gets no
+SSM permission at all. No `iam:PassRole`: the SSM documents embed their
+`AutomationAssumeRole` as a document default, and `handler.py` never
+overrides that parameter at invocation time. See the comment in `main.tf`
+for the source this was checked against.
+
 ## Running the tests
 
 Both suites have actually been run (terraform 1.15.8, python 3.12.10)
-and pass: 4/4 `terraform test` runs, 10/10 `unittest` cases. Running
-`terraform test` under a mocked provider surfaced two real bugs a manual
-review missed; see the comments in `main.tf` and `tests/*.tftest.hcl` for
-what they were and how they were fixed.
+and pass: 8/8 `terraform test` runs, 14/14 `unittest` cases. Running
+`terraform test` under a mocked provider surfaced real bugs manual review
+missed, twice now (Phase 1's `aws_iam_policy_document` mocking issue, and
+Phase 2's mocked-ARN-format issue on `command = apply`); see the comments
+in `main.tf` and `tests/*.tftest.hcl` for what they were and how they
+were fixed.
 
 ```bash
 # Python unit tests, from the repo root
@@ -55,11 +79,3 @@ python -m unittest modules.orchestrator.tests.test_handler -v
 terraform init
 terraform test
 ```
-
-## What this module deliberately does not do
-
-No `ssm:StartAutomationExecution` permission and no call to it in
-`src/handler.py`. Wiring the orchestrator to actually invoke
-`modules/remediation-s3-public-access` / `modules/remediation-ec2-default-sg`
-is a Phase 2 change (`contain`/`auto` mode), not built here. See
-[CLAUDE.md](../../CLAUDE.md) "What you must not change without asking."
