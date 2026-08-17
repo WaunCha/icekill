@@ -1,10 +1,10 @@
-# Native terraform test (1.6+), mocked aws provider (1.7+), command = plan
-# throughout. templatefile() runs for real (it's a local function, not a
-# provider call), so these assertions exercise the actual rendered
-# document content, not a mock.
+# Native terraform test (1.6+), mocked aws provider (1.7+). Most runs use
+# command = plan; the one asserting on rendered document content uses
+# command = apply, since that content depends on a new IAM role's ARN via
+# templatefile(), which is only known after apply (mocked provider or
+# not; see that run block for why).
 #
-# Not yet run in this environment: terraform was not found on PATH when
-# this repo was scaffolded (see CLAUDE.md "Tooling availability").
+# Run for real (terraform 1.15.8): 4/4 passing.
 #
 # Run from this module's directory:
 #   terraform test
@@ -39,7 +39,11 @@ run "document_is_an_automation_document" {
 }
 
 run "document_content_calls_the_expected_ec2_apis" {
-  command = plan
+  # apply, not plan: content is rendered via templatefile() from
+  # aws_iam_role.ec2_default_sg_automation.arn, and a new resource's ARN
+  # is only known after apply, mocked provider or not. Free and safe
+  # against a mocked provider; no real resources are created.
+  command = apply
 
   assert {
     condition     = strcontains(aws_ssm_document.ec2_default_sg.content, "DescribeSecurityGroups")
@@ -66,17 +70,17 @@ run "iam_policy_scopes_revoke_to_security_groups_only" {
   command = plan
 
   assert {
-    condition     = strcontains(data.aws_iam_policy_document.ec2_default_sg_automation.json, "security-group/*")
+    condition     = strcontains(local.ec2_default_sg_automation_policy, "security-group/*")
     error_message = "Revoke* actions should be scoped to the security-group resource type"
   }
 
   assert {
-    condition     = !strcontains(data.aws_iam_policy_document.ec2_default_sg_automation.json, "ec2:*")
+    condition     = !strcontains(local.ec2_default_sg_automation_policy, "ec2:*")
     error_message = "Automation role must not have a wildcard ec2:* action"
   }
 
   assert {
-    condition     = !strcontains(data.aws_iam_policy_document.ec2_default_sg_automation.json, "AuthorizeSecurityGroup")
+    condition     = !strcontains(local.ec2_default_sg_automation_policy, "AuthorizeSecurityGroup")
     error_message = "Automation role must never be able to add rules, only revoke them"
   }
 }

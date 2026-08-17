@@ -1,10 +1,10 @@
-# Native terraform test (1.6+), mocked aws provider (1.7+), command = plan
-# throughout. templatefile() runs for real (it's a local function, not a
-# provider call), so these assertions exercise the actual rendered
-# document content, not a mock.
+# Native terraform test (1.6+), mocked aws provider (1.7+). Most runs use
+# command = plan; the one asserting on rendered document content uses
+# command = apply, since that content depends on a new IAM role's ARN via
+# templatefile(), which is only known after apply (mocked provider or
+# not; see that run block for why).
 #
-# Not yet run in this environment: terraform was not found on PATH when
-# this repo was scaffolded (see CLAUDE.md "Tooling availability").
+# Run for real (terraform 1.15.8): 4/4 passing.
 #
 # Run from this module's directory:
 #   terraform test
@@ -44,7 +44,11 @@ run "document_is_an_automation_document" {
 }
 
 run "document_content_calls_the_expected_s3_apis" {
-  command = plan
+  # apply, not plan: content is rendered via templatefile() from
+  # aws_iam_role.s3_public_access_automation.arn, and a new resource's
+  # ARN is only known after apply, mocked provider or not. Free and safe
+  # against a mocked provider; no real resources are created.
+  command = apply
 
   assert {
     condition     = strcontains(aws_ssm_document.s3_public_access.content, "PutPublicAccessBlock")
@@ -66,12 +70,12 @@ run "iam_policy_scoped_to_public_access_block_actions_only" {
   command = plan
 
   assert {
-    condition     = strcontains(data.aws_iam_policy_document.s3_public_access_automation.json, "s3:PutBucketPublicAccessBlock")
+    condition     = strcontains(local.s3_public_access_automation_policy, "s3:PutBucketPublicAccessBlock")
     error_message = "Automation role must be able to call PutBucketPublicAccessBlock"
   }
 
   assert {
-    condition     = !strcontains(data.aws_iam_policy_document.s3_public_access_automation.json, "s3:*")
+    condition     = !strcontains(local.s3_public_access_automation_policy, "s3:*")
     error_message = "Automation role must not have a wildcard s3:* action"
   }
 }

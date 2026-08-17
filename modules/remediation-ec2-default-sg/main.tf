@@ -12,53 +12,62 @@ locals {
   }
 }
 
-data "aws_iam_policy_document" "automation_assume_role" {
-  statement {
-    effect  = "Allow"
-    actions = ["sts:AssumeRole"]
+# Plain jsonencode() rather than the aws_iam_policy_document data source
+# on purpose: that data source is pure local computation (no real AWS
+# API call), but terraform test's mock_provider intercepts it like any
+# other data source and returns a placeholder that is not valid JSON,
+# which breaks any resource depending on it. jsonencode() is a built-in
+# function, so it always computes for real regardless of provider
+# mocking. Found by actually running `terraform test`, not by review.
+locals {
+  automation_assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Action    = "sts:AssumeRole"
+        Principal = { Service = "ssm.amazonaws.com" }
+      },
+    ]
+  })
 
-    principals {
-      type        = "Service"
-      identifiers = ["ssm.amazonaws.com"]
-    }
-  }
+  ec2_default_sg_automation_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      # DescribeSecurityGroups does not support resource-level scoping.
+      {
+        Sid      = "DescribeSecurityGroups"
+        Effect   = "Allow"
+        Action   = "ec2:DescribeSecurityGroups"
+        Resource = "*"
+      },
+      # Revoke* does support resource-level scoping to the
+      # security-group resource type; scoped to this account/region
+      # rather than "*" since the document only ever needs to touch
+      # security groups.
+      {
+        Sid    = "RevokeSecurityGroupRules"
+        Effect = "Allow"
+        Action = [
+          "ec2:RevokeSecurityGroupIngress",
+          "ec2:RevokeSecurityGroupEgress",
+        ]
+        Resource = "arn:aws:ec2:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:security-group/*"
+      },
+    ]
+  })
 }
 
 resource "aws_iam_role" "ec2_default_sg_automation" {
   name               = "${local.name_prefix}-remediate-ec2-2"
-  assume_role_policy = data.aws_iam_policy_document.automation_assume_role.json
+  assume_role_policy = local.automation_assume_role_policy
   tags               = local.common_tags
-}
-
-data "aws_iam_policy_document" "ec2_default_sg_automation" {
-  # DescribeSecurityGroups does not support resource-level scoping.
-  statement {
-    sid       = "DescribeSecurityGroups"
-    effect    = "Allow"
-    actions   = ["ec2:DescribeSecurityGroups"]
-    resources = ["*"]
-  }
-
-  # Revoke* does support resource-level scoping to the security-group
-  # resource type; scoped to this account/region rather than "*" since
-  # the document only ever needs to touch security groups.
-  statement {
-    sid    = "RevokeSecurityGroupRules"
-    effect = "Allow"
-    actions = [
-      "ec2:RevokeSecurityGroupIngress",
-      "ec2:RevokeSecurityGroupEgress",
-    ]
-    resources = [
-      "arn:aws:ec2:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:security-group/*",
-    ]
-  }
 }
 
 resource "aws_iam_role_policy" "ec2_default_sg_automation" {
   name   = "${local.name_prefix}-remediate-ec2-2"
   role   = aws_iam_role.ec2_default_sg_automation.id
-  policy = data.aws_iam_policy_document.ec2_default_sg_automation.json
+  policy = local.ec2_default_sg_automation_policy
 }
 
 resource "aws_ssm_document" "ec2_default_sg" {

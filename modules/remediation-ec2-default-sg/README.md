@@ -65,8 +65,7 @@ A Security Hub EC2.2 finding's `Resources[0].Id` is the group's ARN
 
 ## Running the tests
 
-Terraform was not confirmed on PATH when this module was written (see
-CLAUDE.md "Tooling availability"). Once it is:
+Run for real with terraform 1.15.8: 4/4 passing.
 
 ```bash
 terraform init

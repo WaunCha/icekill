@@ -135,17 +135,26 @@ them for real:
 ## Testing
 
 ```bash
-task check          # fmt:check + validate + lint
-task test           # native terraform test, per module
+terraform fmt -recursive -check
+terraform validate   # per module and the example
+terraform test        # per module, mocked aws provider
 python -m unittest modules.orchestrator.tests.test_handler -v
 ```
 
 Every module ships its own `tests/*.tftest.hcl` using a mocked `aws`
 provider, no real credentials required. The orchestrator's Lambda handler
 has a matching Python `unittest` suite that mocks the Security Hub
-client. Neither suite has been run against a live AWS account yet; see
-`CLAUDE.md` "Tooling availability" for where things stood when this repo
-was scaffolded.
+client. All of it has actually been run (terraform 1.15.8, python
+3.12.10), not just reviewed: 17/17 `terraform test` runs pass across the
+four modules, 10/10 Python unit tests pass. Doing so surfaced two real
+bugs a manual review had missed; see the comments in
+`modules/orchestrator/main.tf` and the affected `tests/*.tftest.hcl`
+files for what they were.
+
+None of this has been run against a live AWS account, and `task`/`aws`
+CLI are not yet installed in the environment this was built in, so the
+`Taskfile.yml` shortcuts are untested; use the `terraform`/`python`
+commands above directly until that's sorted out.
 
 ## Roadmap
 

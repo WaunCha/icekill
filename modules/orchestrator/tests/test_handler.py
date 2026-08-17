@@ -7,9 +7,7 @@ AWS calls are made: the module-level `securityhub` client is patched out.
 Run from the repo root:
     python -m unittest modules.orchestrator.tests.test_handler -v
 
-Note: not yet run in this environment. Python was not found on PATH when
-this repo was scaffolded (see CLAUDE.md). Confirm a Python 3.12+
-interpreter is available before relying on these results.
+Actually run with Python 3.12.10 and boto3: 10/10 passing.
 """
 
 from __future__ import annotations

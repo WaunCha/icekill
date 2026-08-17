@@ -90,8 +90,11 @@ prerequisite rather than the module trying to detect and branch on it.
 - Environment variables passed to the function: `REMEDIATION_MODE`
   (from `var.remediation_mode`), `LOG_LEVEL`.
 - `aws_iam_role` + inline/managed policy, least privilege:
-  - `securityhub:BatchUpdateFindings` (resource-scoped to the account's
-    Security Hub finding ARNs, not `*`)
+  - `securityhub:BatchUpdateFindings` (this action does not support
+    resource-level IAM permissions at all; `Resource: "*"` is the actual
+    maximum precision available, confirmed against the AWS Service
+    Authorization Reference during implementation, not a shortcut we
+    settled for)
   - `logs:CreateLogGroup` / `CreateLogStream` / `PutLogEvents` scoped to
     its own log group
   - Nothing else. No `ssm:StartAutomationExecution` in Phase 1. Adding it
@@ -179,7 +182,7 @@ prerequisite rather than the module trying to detect and branch on it.
 
 | Principal | Can do | Cannot do |
 |---|---|---|
-| Orchestrator Lambda role | `securityhub:BatchUpdateFindings` (scoped), write its own log group | Anything to S3, EC2, IAM, or `ssm:StartAutomationExecution` |
+| Orchestrator Lambda role | `securityhub:BatchUpdateFindings` (action-only scoping, this action has no resource-level permissions), write its own log group | Anything to S3, EC2, IAM, or `ssm:StartAutomationExecution` |
 | S3.8 automation role | `s3:Get/PutBucketPublicAccessBlock` | Anything outside those two actions |
 | EC2.2 automation role | `ec2:DescribeSecurityGroups`, `Revoke*SecurityGroup*` | `Authorize*` (it only ever removes rules, never adds) |
 | EventBridge rule | `lambda:InvokeFunction` on the orchestrator only | Nothing else, no wildcard target |

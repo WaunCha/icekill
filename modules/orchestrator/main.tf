@@ -18,52 +18,65 @@ data "archive_file" "orchestrator_source" {
   output_path = "${path.module}/build/orchestrator.zip"
 }
 
-data "aws_iam_policy_document" "orchestrator_assume_role" {
-  statement {
-    effect  = "Allow"
-    actions = ["sts:AssumeRole"]
+# Plain jsonencode() rather than the aws_iam_policy_document data source
+# on purpose: that data source is pure local computation (no real AWS
+# API call), but terraform test's mock_provider intercepts it like any
+# other data source and returns a placeholder that is not valid JSON,
+# which breaks any resource depending on it. jsonencode() is a built-in
+# function, so it always computes for real regardless of provider
+# mocking. Found by actually running `terraform test`, not by review.
+locals {
+  orchestrator_assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Action    = "sts:AssumeRole"
+        Principal = { Service = "lambda.amazonaws.com" }
+      },
+    ]
+  })
 
-    principals {
-      type        = "Service"
-      identifiers = ["lambda.amazonaws.com"]
-    }
-  }
+  # AWS Security Hub does not support resource-level permissions for
+  # BatchUpdateFindings (it isn't scoped to a hub or finding ARN in IAM),
+  # so "*" here is the actual maximum precision available, not a
+  # shortcut. Verified against the AWS Service Authorization Reference
+  # and the Security Hub user guide's own example policies, both of
+  # which use Resource: "*" for this action:
+  # https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssecurityhub.html
+  # https://github.com/awsdocs/aws-security-hub-user-guide/blob/master/doc_source/finding-update-batchupdatefindings.md
+  orchestrator_permissions_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "SecurityHubUpdateFindings"
+        Effect   = "Allow"
+        Action   = "securityhub:BatchUpdateFindings"
+        Resource = "*"
+      },
+      # The log group is created by this module (see
+      # aws_cloudwatch_log_group below), so the role only needs to write
+      # to it, not create it.
+      {
+        Sid      = "WriteOwnLogGroup"
+        Effect   = "Allow"
+        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource = "${aws_cloudwatch_log_group.orchestrator.arn}:*"
+      },
+    ]
+  })
 }
 
 resource "aws_iam_role" "orchestrator" {
   name               = "${local.name_prefix}-orchestrator"
-  assume_role_policy = data.aws_iam_policy_document.orchestrator_assume_role.json
+  assume_role_policy = local.orchestrator_assume_role_policy
   tags               = local.common_tags
-}
-
-data "aws_iam_policy_document" "orchestrator_permissions" {
-  # AWS Security Hub does not support resource-level permissions for
-  # BatchUpdateFindings (it isn't scoped to a hub or finding ARN in IAM),
-  # so "*" here is the actual maximum precision available, not a shortcut.
-  # Re-verify against the current AWS Service Authorization Reference
-  # before a real deployment, since this is exactly the kind of detail
-  # AWS updates over time.
-  statement {
-    sid       = "SecurityHubUpdateFindings"
-    effect    = "Allow"
-    actions   = ["securityhub:BatchUpdateFindings"]
-    resources = ["*"]
-  }
-
-  # The log group is created by this module (see aws_cloudwatch_log_group
-  # below), so the role only needs to write to it, not create it.
-  statement {
-    sid       = "WriteOwnLogGroup"
-    effect    = "Allow"
-    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["${aws_cloudwatch_log_group.orchestrator.arn}:*"]
-  }
 }
 
 resource "aws_iam_role_policy" "orchestrator" {
   name   = "${local.name_prefix}-orchestrator"
   role   = aws_iam_role.orchestrator.id
-  policy = data.aws_iam_policy_document.orchestrator_permissions.json
+  policy = local.orchestrator_permissions_policy
 }
 
 resource "aws_cloudwatch_log_group" "orchestrator" {

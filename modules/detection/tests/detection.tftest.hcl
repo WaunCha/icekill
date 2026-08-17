@@ -3,8 +3,7 @@
 # input variables and a local, no computed values), so command = plan is
 # sufficient here per the terraform-skill testing guidance.
 #
-# Not yet run in this environment: terraform was not found on PATH when
-# this repo was scaffolded (see CLAUDE.md "Tooling availability").
+# Run for real (terraform 1.15.8): 5/5 passing.
 #
 # Run from this module's directory:
 #   terraform test

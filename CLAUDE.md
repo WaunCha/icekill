@@ -125,10 +125,12 @@ propose must work in PowerShell as given, or be wrapped through Task.
   alternative and add it anyway."
 - **LF line endings** are enforced repo-wide via `.gitattributes`. Don't
   add a file type exception without a concrete reason (binary formats only).
-- **Tooling availability:** as of this writing, `terraform`, `aws`, `task`,
-  and `python` were not found on PATH in the dev environment used to
-  scaffold this repo. Confirm these are installed before starting Phase 1
-  implementation. Don't assume `task validate` etc. are runnable yet.
+- **Tooling availability:** `terraform` (1.15.8) and `python` (3.12.10)
+  are installed and confirmed working: every module's `terraform test`
+  suite and the orchestrator's `unittest` suite have actually been run,
+  not just reviewed (see "Validation workflow" below). `aws` CLI and
+  `task` are not yet installed; install both before relying on the
+  `Taskfile.yml` shortcuts or deploying against a real account.
 
 ## `remediation_mode` contract
 
@@ -215,7 +217,9 @@ stop and ask. Don't build a "just in case" placeholder module for them.
 
 ## Validation workflow
 
-Once tooling is confirmed installed (see "Tooling availability" above):
+`terraform fmt:check`, `validate`, and `test` have all been run for real
+across every module (see "Tooling availability" above); `lint` and `plan`
+still need `task`/`aws` installed first:
 
 ```bash
 task fmt:check

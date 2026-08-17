@@ -41,9 +41,11 @@ re-trigger. Performs no infrastructure mutation in Phase 1 regardless of
 
 ## Running the tests
 
-Neither `python` nor `terraform` was confirmed on PATH when this module
-was written (see CLAUDE.md "Tooling availability"). Once both are
-installed:
+Both suites have actually been run (terraform 1.15.8, python 3.12.10)
+and pass: 4/4 `terraform test` runs, 10/10 `unittest` cases. Running
+`terraform test` under a mocked provider surfaced two real bugs a manual
+review missed; see the comments in `main.tf` and `tests/*.tftest.hcl` for
+what they were and how they were fixed.
 
 ```bash
 # Python unit tests, from the repo root

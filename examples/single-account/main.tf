@@ -14,9 +14,9 @@ module "orchestrator" {
 module "detection" {
   source = "../../modules/detection"
 
-  environment               = var.environment
-  orchestrator_lambda_arn   = module.orchestrator.lambda_function_arn
-  orchestrator_lambda_name  = module.orchestrator.lambda_function_name
+  environment              = var.environment
+  orchestrator_lambda_arn  = module.orchestrator.lambda_function_arn
+  orchestrator_lambda_name = module.orchestrator.lambda_function_name
 }
 
 # Deployed standalone, invocable manually for testing. Not called by
