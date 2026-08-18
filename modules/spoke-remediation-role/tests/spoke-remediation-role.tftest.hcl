@@ -1,0 +1,80 @@
+# Native terraform test (1.6+), mocked aws provider (1.7+).
+#
+# Run from this module's directory:
+#   terraform test
+
+mock_provider "aws" {}
+
+variables {
+  environment               = "test"
+  hub_orchestrator_role_arn = "arn:aws:iam::111111111111:role/killice-test-orchestrator"
+  automation_document_arns = [
+    "arn:aws:ssm:us-east-1:222222222222:document/killice-test-remediate-s3-8",
+  ]
+}
+
+run "rejects_malformed_hub_orchestrator_role_arn" {
+  command = plan
+
+  variables {
+    hub_orchestrator_role_arn = "not-a-role-arn"
+  }
+
+  expect_failures = [
+    var.hub_orchestrator_role_arn,
+  ]
+}
+
+run "rejects_empty_automation_document_arns" {
+  command = plan
+
+  variables {
+    automation_document_arns = []
+  }
+
+  expect_failures = [
+    var.automation_document_arns,
+  ]
+}
+
+run "role_name_matches_the_convention_orchestrator_relies_on" {
+  command = plan
+
+  assert {
+    condition     = aws_iam_role.spoke_remediation.name == "killice-test-spoke-remediation"
+    error_message = "role name must be killice-<environment>-spoke-remediation: handler.py derives this exact name at runtime"
+  }
+}
+
+run "trust_policy_names_only_the_hub_orchestrator_role" {
+  command = plan
+
+  assert {
+    condition     = strcontains(local.assume_role_policy, "arn:aws:iam::111111111111:role/killice-test-orchestrator")
+    error_message = "trust policy must reference the specific hub_orchestrator_role_arn passed in"
+  }
+
+  assert {
+    condition     = !strcontains(local.assume_role_policy, "\"AWS\":\"*\"")
+    error_message = "trust policy must never trust a wildcard principal"
+  }
+}
+
+run "permissions_scoped_to_provided_document_arns_only" {
+  command = plan
+
+  assert {
+    condition     = strcontains(local.permissions_policy, "ssm:StartAutomationExecution")
+    error_message = "spoke role must be able to start the local automation documents"
+  }
+
+  assert {
+    condition     = strcontains(local.permissions_policy, "killice-test-remediate-s3-8")
+    error_message = "policy should reference the specific document ARN passed in, not a wildcard"
+  }
+
+  assert {
+    condition     = !strcontains(local.permissions_policy, "ssm:*")
+    error_message = "spoke role must not have a wildcard ssm:* action"
+  }
+}

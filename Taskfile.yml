@@ -15,8 +15,9 @@
 version: '3'
 
 vars:
-  MODULES: modules/detection modules/orchestrator modules/remediation-s3-public-access modules/remediation-ec2-default-sg
+  MODULES: modules/detection modules/orchestrator modules/remediation-s3-public-access modules/remediation-ec2-default-sg modules/spoke-remediation-role
   EXAMPLE: examples/single-account
+  EXAMPLES: examples/single-account examples/multi-account/hub examples/multi-account/spoke
 
 tasks:
   default:
@@ -34,19 +35,21 @@ tasks:
       - terraform fmt -recursive -check -diff
 
   init:
-    desc: terraform init in every module and the example composition.
+    desc: terraform init in every module and every example composition.
     cmds:
       - for: { var: MODULES, split: ' ' }
         cmd: terraform -chdir={{.ITEM}} init -backend=false
-      - terraform -chdir={{.EXAMPLE}} init
+      - for: { var: EXAMPLES, split: ' ' }
+        cmd: terraform -chdir={{.ITEM}} init
 
   validate:
-    desc: terraform validate in every module and the example composition.
+    desc: terraform validate in every module and every example composition.
     deps: [init]
     cmds:
       - for: { var: MODULES, split: ' ' }
         cmd: terraform -chdir={{.ITEM}} validate
-      - terraform -chdir={{.EXAMPLE}} validate
+      - for: { var: EXAMPLES, split: ' ' }
+        cmd: terraform -chdir={{.ITEM}} validate
 
   lint:
     desc: Run tflint and checkov if installed (both optional, skipped with a warning otherwise).
@@ -73,7 +76,8 @@ tasks:
     cmds:
       - for: { var: MODULES, split: ' ' }
         cmd: rm -rf {{.ITEM}}/.terraform {{.ITEM}}/build
-      - rm -rf {{.EXAMPLE}}/.terraform {{.EXAMPLE}}/tfplan
+      - for: { var: EXAMPLES, split: ' ' }
+        cmd: rm -rf {{.ITEM}}/.terraform {{.ITEM}}/tfplan
 
   check:
     desc: fmt:check + validate + lint, the pre-commit bundle.

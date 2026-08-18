@@ -1,9 +1,12 @@
-# Composition: wires all four modules together for one AWS account. See
-# docs/plan-phase1.md, docs/plan-phase2.md, and CLAUDE.md in the repo
-# root for the contract each module implements.
+# Composition: wires all five modules together for one AWS account,
+# acting as its own hub and spoke (see docs/plan-phase3.md §6). See
+# docs/plan-phase1.md, docs/plan-phase2.md, docs/plan-phase3.md, and
+# CLAUDE.md in the repo root for the contract each module implements.
 
-# Declared before module.orchestrator since it needs their outputs.
-# Neither depends on orchestrator or detection.
+# Declared before module.orchestrator: module.spoke_remediation_role
+# needs their outputs, and orchestrator's own IAM policy no longer
+# depends on either directly (Phase 3: it assumes a spoke role by naming
+# convention, not by explicit wiring).
 module "remediation_s3_public_access" {
   source = "../../modules/remediation-s3-public-access"
 
@@ -22,15 +25,18 @@ module "orchestrator" {
   environment               = var.environment
   remediation_mode          = var.remediation_mode
   lambda_log_retention_days = var.lambda_log_retention_days
+}
 
-  # Wired in regardless of remediation_mode: harmless when detect (the
-  # handler never reads AUTOMATION_DOCUMENTS in that mode), and means
-  # switching to contain later is just a remediation_mode change, not a
-  # rewiring.
-  automation_documents = {
-    "S3.8"  = module.remediation_s3_public_access.automation_document_name
-    "EC2.2" = module.remediation_ec2_default_sg.automation_document_name
-  }
+# This account acting as its own spoke: the orchestrator's contain mode
+# always assumes killice-<environment>-spoke-remediation in the finding's
+# own account, even when that account is this one. Self-trusting (its
+# hub_orchestrator_role_arn is this same deployment's orchestrator role)
+# proves the hub/spoke code path works without a real second account.
+module "spoke_remediation_role" {
+  source = "../../modules/spoke-remediation-role"
+
+  environment               = var.environment
+  hub_orchestrator_role_arn = module.orchestrator.iam_role_arn
 
   automation_document_arns = [
     module.remediation_s3_public_access.automation_document_arn,

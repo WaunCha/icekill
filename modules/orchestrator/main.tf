@@ -46,22 +46,23 @@ locals {
   # https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssecurityhub.html
   # https://github.com/awsdocs/aws-security-hub-user-guide/blob/master/doc_source/finding-update-batchupdatefindings.md
   #
-  # The SSM statement only gets added when automation_document_arns is
-  # non-empty, so a detect-only deployment that never wires remediation
-  # modules in gets no ssm:StartAutomationExecution permission at all,
-  # not an unused one. No iam:PassRole: the documents embed their
-  # AutomationAssumeRole as a document-level default (see
-  # modules/remediation-*/documents/*.yaml.tpl) and handler.py never
-  # overrides that parameter. PassRole is only required when the caller
-  # explicitly passes a role ARN as an API parameter, not when the role
-  # is embedded in the document's own default. See docs/plan-phase2.md
-  # §3.1 for the source this was checked against.
-  ssm_statements = length(var.automation_document_arns) > 0 ? [
+  # As of Phase 3 this grants sts:AssumeRole, not a direct
+  # ssm:StartAutomationExecution: the orchestrator no longer invokes SSM
+  # in its own account, it assumes killice-<environment>-spoke-remediation
+  # in whichever account the finding actually came from (see
+  # modules/spoke-remediation-role and docs/plan-phase3.md §4), then
+  # calls StartAutomationExecution there using the assumed session. The
+  # account ID segment is wildcarded on purpose: it is not knowable in
+  # advance for an org-wide pipeline. The role *name* segment is not
+  # wildcarded, which is the actual security boundary here. Only granted
+  # when remediation_mode isn't detect, so a detect-only deployment gets
+  # no cross-account capability at all, not an unused one.
+  assume_role_statements = var.remediation_mode != "detect" ? [
     {
-      Sid      = "InvokeRemediationAutomations"
+      Sid      = "AssumeSpokeRemediationRole"
       Effect   = "Allow"
-      Action   = "ssm:StartAutomationExecution"
-      Resource = var.automation_document_arns
+      Action   = "sts:AssumeRole"
+      Resource = "arn:aws:iam::*:role/${local.name_prefix}-spoke-remediation"
     },
   ] : []
 
@@ -85,7 +86,7 @@ locals {
           Resource = "${aws_cloudwatch_log_group.orchestrator.arn}:*"
         },
       ],
-      local.ssm_statements
+      local.assume_role_statements
     )
   })
 }
@@ -122,9 +123,13 @@ resource "aws_lambda_function" "orchestrator" {
 
   environment {
     variables = {
-      REMEDIATION_MODE     = var.remediation_mode
-      LOG_LEVEL            = var.log_level
-      AUTOMATION_DOCUMENTS = jsonencode(var.automation_documents)
+      REMEDIATION_MODE = var.remediation_mode
+      LOG_LEVEL        = var.log_level
+      # Read by handler.py to construct the spoke role ARN
+      # (arn:aws:iam::<AwsAccountId>:role/killice-<ENVIRONMENT>-spoke-remediation).
+      # Must match the environment used to deploy every spoke role this
+      # orchestrator might need to assume; see docs/plan-phase3.md §4.
+      ENVIRONMENT = var.environment
     }
   }
 

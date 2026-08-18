@@ -2,12 +2,15 @@
 
 SSM Automation document implementing the real fix for Security Hub control
 **EC2.2** (the VPC default security group should not allow inbound or
-outbound traffic). Deployed standalone; `modules/orchestrator` invokes it
-when `remediation_mode` is `contain` and `automation_documents` maps
-`"EC2.2"` to this document's name (see `examples/single-account` for the
+outbound traffic). Deployed standalone in whichever account it needs to
+run in; `modules/orchestrator` reaches it in `contain` mode by assuming
+that account's `modules/spoke-remediation-role`, which is granted
+permission on this document's ARN specifically (see
+`examples/single-account` or `examples/multi-account/spoke` for the
 wiring). Also invocable manually, for testing. Full contract:
 [docs/plan-phase1.md](../../docs/plan-phase1.md) §4.4,
-[docs/plan-phase2.md](../../docs/plan-phase2.md), [CLAUDE.md](../../CLAUDE.md).
+[docs/plan-phase2.md](../../docs/plan-phase2.md),
+[docs/plan-phase3.md](../../docs/plan-phase3.md), [CLAUDE.md](../../CLAUDE.md).
 
 ## Contents
 
@@ -46,8 +49,8 @@ The document only ever removes rules. Its IAM role has no
 | Name | Description |
 |---|---|
 | `automation_document_name` | |
-| `automation_document_arn` | |
-| `automation_role_arn` | Exposed so a later phase can wire the orchestrator to invoke this without re-deriving the role. |
+| `automation_document_arn` | Wired into `modules/spoke-remediation-role`'s `automation_document_arns`, which is what actually grants a spoke role permission to start this document. |
+| `automation_role_arn` | The document's own execution role (what the automation's steps run as). Not consumed by any other module; exposed for visibility. |
 
 ## Testing it manually
 
@@ -66,7 +69,9 @@ A Security Hub EC2.2 finding's `Resources[0].Id` is the group's ARN
 
 ## Running the tests
 
-Run for real with terraform 1.15.8: 4/4 passing.
+Run for real with terraform 1.15.8: 4/4 passing (unchanged by Phase 3;
+this module itself has no cross-account concerns, only the role that
+invokes it does).
 
 ```bash
 terraform init

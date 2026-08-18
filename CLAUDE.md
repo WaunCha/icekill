@@ -20,11 +20,15 @@ the Lambda thin and auditable, and lets remediation logic be reviewed,
 tested, and invoked (eventually manually, later automatically) independent
 of the detection wiring.
 
-**Current phase:** Phase 2. Single AWS account. `detect` mode logs only;
-`contain` mode really invokes the matching SSM Automation document;
-`auto` mode is still unimplemented. Full scope and rationale:
-[docs/plan-phase1.md](docs/plan-phase1.md) and
-[docs/plan-phase2.md](docs/plan-phase2.md). Do not build ahead of the
+**Current phase:** Phase 3. Cross-account: one orchestrator, deployed
+once in a hub account, detects and (in `contain` mode) remediates
+findings from every account in an organization, not just its own.
+`detect` mode logs only; `contain` mode assumes a per-account role and
+really invokes the matching SSM Automation document there; `auto` mode is
+still unimplemented. Full scope and rationale:
+[docs/plan-phase1.md](docs/plan-phase1.md),
+[docs/plan-phase2.md](docs/plan-phase2.md), and
+[docs/plan-phase3.md](docs/plan-phase3.md). Do not build ahead of the
 approved phase. See "Scope discipline" below.
 
 ## Module hierarchy and directory layout
@@ -41,21 +45,29 @@ killice/
 ├── .gitignore
 ├── docs/
 │   ├── plan-phase1.md                 # Phase 1 implementation plan
-│   └── plan-phase2.md                 # Phase 2 implementation plan
+│   ├── plan-phase2.md                 # Phase 2 implementation plan
+│   └── plan-phase3.md                 # Phase 3 implementation plan
 ├── modules/                           # reusable, single-responsibility resource modules
 │   ├── detection/                     # EventBridge rule + Security Hub event pattern
 │   ├── orchestrator/                  # Lambda function + its IAM role/log group
 │   ├── remediation-s3-public-access/  # SSM Automation doc for S3.8, invoked in contain mode
-│   └── remediation-ec2-default-sg/    # SSM Automation doc for EC2.2, invoked in contain mode
+│   ├── remediation-ec2-default-sg/    # SSM Automation doc for EC2.2, invoked in contain mode
+│   └── spoke-remediation-role/        # per-account IAM role the hub orchestrator assumes in contain mode
 └── examples/
-    └── single-account/                # the composition, wires all modules together, deployable
+    ├── single-account/                # one account acting as its own hub and spoke, deployable
+    └── multi-account/
+        ├── hub/                       # detection + orchestrator only, deployed once in a hub account
+        └── spoke/                     # remediation modules + spoke role, deployed once per member account
 ```
 
 Each module under `modules/` is self-contained: `main.tf`, `variables.tf`,
 `outputs.tf`, `versions.tf`, and (where it has real logic to unit-test)
 `tests/*.tftest.hcl`. A module never reaches into another module's state or
 resources directly. Composition happens one level up, in
-`examples/single-account` (and, in later phases, per-account roots).
+`examples/single-account` or, for the multi-account topology, the
+separate `examples/multi-account/hub` and `examples/multi-account/spoke`
+roots (deliberately two Terraform runs, not one holding credentials for
+every account in an org; see `docs/plan-phase3.md` §6).
 
 Do not flatten this into one giant root module. Do not add a `modules/`
 entry that bundles more than one AWS-service concern. If a change needs a
@@ -76,6 +88,15 @@ directory, not a new resource bolted onto an existing module.
   `killice-dev-detect-security-hub`. Every module that creates a named AWS
   resource takes `environment` as an input variable. Don't hardcode `dev`
   or `prod` inside a module.
+- **`killice-<environment>-spoke-remediation` is load-bearing, not just
+  a convention.** `modules/orchestrator`'s `handler.py` derives this
+  exact role name at runtime (see "`remediation_mode` contract" below) to
+  decide what to assume into; it is never passed in as a variable.
+  Renaming `modules/spoke-remediation-role`'s role, or changing how
+  `handler.py` builds that name, breaks the other silently until the
+  next `contain` mode invocation fails. Same logic applies to
+  `killice-<environment>-remediate-<suffix>` document names via
+  `CONTROL_DOCUMENT_SUFFIXES` in `handler.py`.
 - **Files:** standard `main.tf` / `variables.tf` / `outputs.tf` / `versions.tf`
   split, even in small modules. Don't collapse everything into one file.
 - **Tags:** every taggable resource gets at minimum
@@ -140,7 +161,7 @@ propose must work in PowerShell as given, or be wrapped through Task.
 
 ```hcl
 variable "remediation_mode" {
-  description = "Controls whether the orchestrator acts on findings. detect: log only, never mutate or invoke SSM. contain: invokes the matching SSM Automation document for real. auto: reserved for a later phase."
+  description = "Controls whether the orchestrator acts on findings. detect: log only, never mutate or assume a spoke role. contain: assumes killice-<environment>-spoke-remediation in the finding's own account and invokes the matching SSM Automation document there for real. auto: reserved for a later phase."
   type        = string
   default     = "detect"
 
@@ -155,12 +176,17 @@ variable "remediation_mode" {
   composition. Do not change the default without explicit approval. This
   is the safety rail that keeps the pipeline non-mutating unless someone
   deliberately opts into `contain`.
-- `contain` mode is real as of Phase 2: the orchestrator looks up the
-  finding's control ID in `automation_documents` and calls
-  `ssm:StartAutomationExecution` on the matching document. `automation_documents`
-  is cross-validated (Terraform 1.9+) to be non-empty whenever
-  `remediation_mode` isn't `detect`, so a composition can't silently plan
-  `contain` mode with nothing wired to invoke.
+- `contain` mode is real as of Phase 2, and cross-account as of Phase 3:
+  the orchestrator reads the finding's `AwsAccountId` (which may or may
+  not be its own account), assumes `killice-<environment>-spoke-remediation`
+  there, and calls `ssm:StartAutomationExecution` on that account's local
+  document for the finding's control. No variable maps controls to
+  documents or accounts to roles: both are derived at runtime from a
+  naming convention (see "Naming conventions" above), specifically so
+  this scales to any account in an organization without touching this
+  module's Terraform every time a new member account joins. The
+  orchestrator's own `sts:AssumeRole` permission is still cross-validated
+  (Terraform 1.9+) to require `remediation_mode != "detect"`.
 - `auto` mode is still unimplemented: the Lambda logs a `"not
   implemented"` warning and marks the finding `NOTIFIED`, same as Phase
   1's placeholder for both non-detect modes. This was a deliberate choice
@@ -192,33 +218,43 @@ a single value applied uniformly:
 |---|---|---|
 | `detect` mode | `NOTIFIED` | Seen and logged, nothing fixed. `RESOLVED` would claim a fix that didn't happen. |
 | `contain` mode, automation invoked successfully | `RESOLVED` | The misconfiguration is actually fixed now; `NOTIFIED` would understate it. |
-| `contain` mode, automation failed or no document mapped | *(left `NEW`, no `BatchUpdateFindings` call at all)* | Nothing succeeded. Marking it any other status would look like something happened. No retry/alerting exists yet, so `NEW` keeps it visible as needing attention. |
+| `contain` mode, assume-role or automation failed, or an unrecognized control | *(left `NEW`, no `BatchUpdateFindings` call at all)* | Nothing succeeded. Marking it any other status would look like something happened. No retry/alerting exists yet, so `NEW` keeps it visible as needing attention. |
 | `auto` mode (still unimplemented) | `NOTIFIED` | Same placeholder as Phase 1; nothing happened. |
 
 This is what breaks the detection loop for everything except contain-mode
 failures: a `NOTIFIED` or `RESOLVED` finding no longer matches the
 `Workflow.Status = NEW` filter. A finding left `NEW` after a failed
 `contain` attempt is a deliberate exception, not an oversight: see
-`docs/plan-phase2.md` §2.
+`docs/plan-phase2.md` §2 and `docs/plan-phase3.md` §3.
 
-## Scope discipline (Phase 2)
+## Scope discipline (Phase 3)
 
 **In scope**, and only this:
 
-- EventBridge rule for S3.8 and EC2.2 finding-import events
+- EventBridge rule for S3.8 and EC2.2 finding-import events, aggregated
+  across accounts by Security Hub's own delegated-administrator
+  mechanism (an assumed prerequisite, not something this repo configures)
 - Lambda orchestrator: `detect` mode logs and marks `NOTIFIED`; `contain`
-  mode invokes the matching SSM Automation document and marks `RESOLVED`
-  on success, leaves `NEW` on failure
-- Two SSM Automation documents (S3.8 fix, EC2.2 fix), invoked by the
-  orchestrator in `contain` mode
-- `remediation_mode` variable: `detect` (default), `contain` (real),
-  `auto` (still a placeholder)
+  mode assumes a per-account spoke role and invokes the matching SSM
+  Automation document there, marking `RESOLVED` on success, leaving `NEW`
+  on failure
+- Two SSM Automation documents (S3.8 fix, EC2.2 fix), deployed per
+  account, invoked cross-account by the orchestrator in `contain` mode
+  via `modules/spoke-remediation-role`
+- `remediation_mode` variable: `detect` (default), `contain` (real,
+  cross-account), `auto` (still a placeholder)
+- `examples/multi-account/hub` and `examples/multi-account/spoke`, as
+  separate compositions applied to separate accounts
 
 **Out of scope for this repo state.** Do not build, do not stub beyond a
 single roadmap bullet in `README.md`:
 
+- Registering Security Hub (or SSM) delegated administration at the
+  Organizations level; this repo assumes it, does not configure it
 - `auto` mode behavior beyond the Phase 1 placeholder
-- Cross-account assume-role
+- SSM's native `TargetLocations`/delegated-administrator execution model
+  (a real alternative to the hand-rolled assume-role this phase uses; see
+  `docs/plan-phase3.md` §2 for why it wasn't chosen)
 - Evidence bucket / evidence preservation
 - Step Functions orchestration
 - EC2 isolation actions
@@ -231,12 +267,18 @@ stop and ask. Don't build a "just in case" placeholder module for them.
 
 - `remediation_mode` default (`detect`)
 - The Terraform/provider version pins above
-- The Phase 2 scope boundaries listed above
+- The Phase 3 scope boundaries listed above
 - The finding-match field (`SecurityControlId`) decision
 - The workflow status contract in the table above (`RESOLVED` on contain
   success, leave `NEW` on contain failure, `NOTIFIED` for `detect`/`auto`)
 - Module directory boundaries once implementation is approved and merged
 - The decision that `auto` mode stays an unimplemented placeholder
+- The naming-convention-over-explicit-wiring design for cross-account
+  remediation (`killice-<environment>-spoke-remediation`,
+  `killice-<environment>-remediate-<suffix>`); see "Naming conventions"
+  above for why renaming either breaks things silently
+- The hand-rolled assume-role model over SSM's native cross-account
+  execution feature (see `docs/plan-phase3.md` §2)
 
 ## Validation workflow
 

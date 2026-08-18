@@ -1,12 +1,15 @@
 # examples/single-account
 
 The composition: wires `modules/detection`, `modules/orchestrator`,
-`modules/remediation-s3-public-access`, and `modules/remediation-ec2-default-sg`
-together into a single deployable stack for one AWS account. This is both
+`modules/remediation-s3-public-access`, `modules/remediation-ec2-default-sg`,
+and `modules/spoke-remediation-role` together into a single deployable
+stack for one AWS account, acting as its own hub and spoke. This is both
 the reference deployment and the example a reader would `terraform init`
-to try KILLICE. Full contract:
+to try KILLICE. For the actual multi-account topology, see
+`examples/multi-account`. Full contract:
 [docs/plan-phase1.md](../../docs/plan-phase1.md) §4.5,
-[docs/plan-phase2.md](../../docs/plan-phase2.md), [CLAUDE.md](../../CLAUDE.md).
+[docs/plan-phase2.md](../../docs/plan-phase2.md),
+[docs/plan-phase3.md](../../docs/plan-phase3.md), [CLAUDE.md](../../CLAUDE.md).
 
 ## What this deploys
 
@@ -14,13 +17,18 @@ to try KILLICE. Full contract:
   and EC2.2.
 - A Lambda orchestrator whose behavior depends on `remediation_mode`:
   - `detect` (default): logs the remediation action it would take, marks
-    the finding `NOTIFIED`. Never mutates anything.
-  - `contain`: actually invokes the matching SSM Automation document.
-    Marks the finding `RESOLVED` on success, leaves it `NEW` on failure.
+    the finding `NOTIFIED`. Never mutates anything, never assumes a role.
+  - `contain`: assumes this account's own spoke role (see below) and
+    actually invokes the matching SSM Automation document. Marks the
+    finding `RESOLVED` on success, leaves it `NEW` on failure.
   - `auto`: still an unimplemented placeholder.
 - Two SSM Automation documents implementing the real fixes for S3.8 and
-  EC2.2, wired to the orchestrator so `contain` mode can invoke them, and
-  also invocable manually regardless of mode.
+  EC2.2, invocable manually regardless of mode.
+- A spoke remediation role, self-trusting (it trusts this same
+  deployment's orchestrator role): what actually lets `contain` mode
+  invoke the two documents above. This is the same role type
+  `examples/multi-account/spoke` deploys per member account; here it
+  just happens to trust an orchestrator in the same account.
 
 With the default `remediation_mode = "detect"`, nothing in this stack
 changes any resource in your account. The worst-case outcome of deploying
@@ -80,15 +88,18 @@ workflow status contract:
 
 1. `terraform apply -var="region=us-east-1" -var="remediation_mode=contain"`.
 2. Trigger an S3.8 or EC2.2 finding, same as above.
-3. Watch the log group for an `"invoked <document-name>"` action and an
-   `automation_execution_id`.
+3. Watch the log group for an `"invoked <document-name> via <spoke-role-arn>"`
+   action and an `automation_execution_id`.
 4. Confirm the finding's workflow status flips to `RESOLVED`, and that
    the underlying misconfiguration (the public bucket, the open default
    SG) is actually fixed.
-5. To see the failure path, remove the automation document's permission
-   temporarily, or trigger a control with no entry in
-   `automation_documents`, and confirm the finding is left `NEW` rather
-   than marked with a status that would misrepresent what happened.
+5. To see the failure path: `AwsAccountId` on a finding never matches an
+   account with no spoke role deployed (not possible in this
+   single-account example, since it's self-trusting by construction),
+   so instead try a control this repo doesn't cover, or temporarily
+   remove the spoke role's SSM permission, and confirm the finding is
+   left `NEW` rather than marked with a status that would misrepresent
+   what happened.
 
 ## Outputs
 
@@ -99,3 +110,4 @@ workflow status contract:
 | `detection_event_rule_name` | |
 | `s3_remediation_document_name` | Invoked automatically in `contain` mode; also runnable manually per `modules/remediation-s3-public-access/README.md`. |
 | `ec2_remediation_document_name` | Invoked automatically in `contain` mode; also runnable manually per `modules/remediation-ec2-default-sg/README.md`. |
+| `spoke_remediation_role_arn` | This account's spoke role, self-trusting. |

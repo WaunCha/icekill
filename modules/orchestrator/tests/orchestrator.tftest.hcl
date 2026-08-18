@@ -1,6 +1,6 @@
 # Native terraform test (1.6+), using a mocked aws provider (1.7+) so
 # this runs with no real credentials and no cost. Run for real
-# (terraform 1.15.8): 4/4 passing.
+# (terraform 1.15.8): 7/7 passing.
 #
 # Run from this module's directory:
 #   terraform test
@@ -85,36 +85,7 @@ run "default_environment_is_dev" {
   }
 }
 
-run "rejects_contain_mode_without_automation_documents" {
-  command = plan
-
-  variables {
-    environment      = "test"
-    remediation_mode = "contain"
-    # automation_documents left at its default {} on purpose.
-  }
-
-  expect_failures = [
-    var.automation_documents,
-  ]
-}
-
-run "accepts_contain_mode_with_automation_documents" {
-  command = plan
-
-  variables {
-    environment          = "test"
-    remediation_mode     = "contain"
-    automation_documents = { "S3.8" = "killice-test-remediate-s3-8" }
-  }
-
-  assert {
-    condition     = var.remediation_mode == "contain"
-    error_message = "contain mode with automation_documents set should plan cleanly"
-  }
-}
-
-run "no_ssm_permission_without_automation_document_arns" {
+run "no_assume_role_permission_in_detect_mode" {
   # apply, not plan: orchestrator_permissions_policy interpolates
   # aws_cloudwatch_log_group.orchestrator.arn, and a new log group's ARN
   # is only known after apply, mocked provider or not (same reason as
@@ -122,39 +93,57 @@ run "no_ssm_permission_without_automation_document_arns" {
   command = apply
 
   variables {
-    environment = "test"
-    # automation_document_arns left at its default [] on purpose.
+    environment      = "test"
+    remediation_mode = "detect"
   }
 
   assert {
-    condition     = !strcontains(local.orchestrator_permissions_policy, "ssm:StartAutomationExecution")
-    error_message = "a deployment with no automation_document_arns wired in must get no SSM permission at all"
+    condition     = !strcontains(local.orchestrator_permissions_policy, "sts:AssumeRole")
+    error_message = "a detect-mode deployment must get no cross-account capability at all"
   }
 }
 
-run "ssm_permission_scoped_to_provided_document_arns" {
+run "assume_role_permission_scoped_to_spoke_role_name_pattern" {
   # apply, not plan: same reason as the run block above.
   command = apply
 
   variables {
-    environment = "test"
-    automation_document_arns = [
-      "arn:aws:ssm:us-east-1:123456789012:document/killice-test-remediate-s3-8",
-    ]
+    environment      = "test"
+    remediation_mode = "contain"
   }
 
   assert {
-    condition     = strcontains(local.orchestrator_permissions_policy, "ssm:StartAutomationExecution")
-    error_message = "wiring in automation_document_arns should grant ssm:StartAutomationExecution"
+    condition     = strcontains(local.orchestrator_permissions_policy, "sts:AssumeRole")
+    error_message = "contain mode should grant sts:AssumeRole"
   }
 
   assert {
-    condition     = strcontains(local.orchestrator_permissions_policy, "killice-test-remediate-s3-8")
-    error_message = "the policy should reference the specific document ARN passed in, not a wildcard"
+    condition     = strcontains(local.orchestrator_permissions_policy, "arn:aws:iam::*:role/killice-test-spoke-remediation")
+    error_message = "the policy should be scoped to the killice-<environment>-spoke-remediation role name, account ID wildcarded"
+  }
+
+  assert {
+    condition     = !strcontains(local.orchestrator_permissions_policy, "ssm:StartAutomationExecution")
+    error_message = "Phase 3 orchestrator must not call SSM directly; it assumes a spoke role and calls SSM there instead"
   }
 
   assert {
     condition     = !strcontains(local.orchestrator_permissions_policy, "iam:PassRole")
     error_message = "no PassRole needed: the documents embed their AutomationAssumeRole as a default, see main.tf comment"
+  }
+}
+
+run "auto_mode_also_gets_assume_role_permission" {
+  # apply, not plan: same reason as the run blocks above.
+  command = apply
+
+  variables {
+    environment      = "test"
+    remediation_mode = "auto"
+  }
+
+  assert {
+    condition     = strcontains(local.orchestrator_permissions_policy, "sts:AssumeRole")
+    error_message = "the permission is granted per remediation_mode != detect, not per-mode; auto gets it too even though it doesn't use it yet"
   }
 }

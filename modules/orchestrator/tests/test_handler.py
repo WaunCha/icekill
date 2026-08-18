@@ -2,8 +2,10 @@
 
 Pure unittest + unittest.mock, no third-party test dependencies, matching
 the boto3-plus-stdlib-only constraint the handler itself follows. No real
-AWS calls are made: the module-level `securityhub` and `ssm` clients are
-patched out.
+AWS calls are made: the module-level `securityhub` and `sts` clients are
+patched out, and `boto3.Session` (used to build a per-account SSM client
+from assumed credentials) is patched so it returns a controlled mock
+instead of ever touching real STS/SSM.
 
 Run from the repo root:
     python -m unittest modules.orchestrator.tests.test_handler -v
@@ -27,17 +29,25 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import handler  # noqa: E402  (path setup must run first)
 
+DEFAULT_ACCOUNT_ID = "123456789012"
 
-def _finding(control_id: str, finding_id: str = "finding-1", resource_arn: str | None = None) -> dict:
+
+def _finding(
+    control_id: str,
+    finding_id: str = "finding-1",
+    resource_arn: str | None = None,
+    account_id: str = DEFAULT_ACCOUNT_ID,
+) -> dict:
     if resource_arn is None:
         if control_id == "EC2.2":
-            resource_arn = f"arn:aws:ec2:us-east-1:123456789012:security-group/sg-{finding_id}"
+            resource_arn = f"arn:aws:ec2:us-east-1:{account_id}:security-group/sg-{finding_id}"
         else:
             resource_arn = f"arn:aws:s3:::example-bucket-{finding_id}"
 
     return {
         "Id": finding_id,
         "ProductArn": "arn:aws:securityhub:us-east-1::product/aws/securityhub",
+        "AwsAccountId": account_id,
         "Compliance": {"SecurityControlId": control_id, "Status": "FAILED"},
         "Resources": [{"Id": resource_arn}],
         "RecordState": "ACTIVE",
@@ -49,32 +59,55 @@ def _event(*findings: dict) -> dict:
     return {"detail": {"findings": list(findings)}}
 
 
-class LambdaHandlerModeDispatchTests(unittest.TestCase):
-    """One test per remediation_mode branch, per docs/plan-phase2.md."""
+class SpokeAssumeRoleMixin:
+    """Shared setUp for anything exercising contain mode: mocks
+    securityhub, sts.assume_role, and the boto3.Session(...).client("ssm")
+    chain _assume_spoke_ssm_client builds from assumed credentials.
+    """
 
     def setUp(self) -> None:
         self.securityhub_patcher = patch.object(handler, "securityhub", MagicMock())
         self.mock_securityhub = self.securityhub_patcher.start()
         self.addCleanup(self.securityhub_patcher.stop)
 
-        self.ssm_patcher = patch.object(handler, "ssm", MagicMock())
-        self.mock_ssm = self.ssm_patcher.start()
-        self.addCleanup(self.ssm_patcher.stop)
+        self.sts_patcher = patch.object(handler, "sts", MagicMock())
+        self.mock_sts = self.sts_patcher.start()
+        self.addCleanup(self.sts_patcher.stop)
+        self.mock_sts.assume_role.return_value = {
+            "Credentials": {
+                "AccessKeyId": "AKIAFAKE",
+                "SecretAccessKey": "fake-secret",
+                "SessionToken": "fake-token",
+            }
+        }
 
-    def test_detect_mode_logs_action_never_mutates(self) -> None:
+        self.mock_spoke_ssm = MagicMock()
+        self.mock_spoke_ssm.start_automation_execution.return_value = {
+            "AutomationExecutionId": "exec-123"
+        }
+        self.session_patcher = patch.object(handler.boto3, "Session")
+        self.mock_session_cls = self.session_patcher.start()
+        self.addCleanup(self.session_patcher.stop)
+        self.mock_session_cls.return_value.client.return_value = self.mock_spoke_ssm
+
+
+class LambdaHandlerModeDispatchTests(SpokeAssumeRoleMixin, unittest.TestCase):
+    """One test per remediation_mode branch, per docs/plan-phase3.md."""
+
+    def test_detect_mode_logs_action_never_assumes_a_role(self) -> None:
         with patch.dict(os.environ, {"REMEDIATION_MODE": "detect"}):
             result = handler.lambda_handler(_event(_finding("S3.8")), context=None)
 
         self.assertEqual(result, {"processed": 1, "mode": "detect"})
         self.mock_securityhub.batch_update_findings.assert_called_once()
-        self.mock_ssm.start_automation_execution.assert_not_called()
+        self.mock_sts.assume_role.assert_not_called()
 
     def test_auto_mode_is_not_implemented_but_still_no_mutation(self) -> None:
         with patch.dict(os.environ, {"REMEDIATION_MODE": "auto"}):
             result = handler.lambda_handler(_event(_finding("S3.8")), context=None)
 
         self.assertEqual(result, {"processed": 1, "mode": "auto"})
-        self.mock_ssm.start_automation_execution.assert_not_called()
+        self.mock_sts.assume_role.assert_not_called()
         _, kwargs = self.mock_securityhub.batch_update_findings.call_args
         self.assertEqual(kwargs["Workflow"], {"Status": "NOTIFIED"})
 
@@ -86,33 +119,30 @@ class LambdaHandlerModeDispatchTests(unittest.TestCase):
         self.assertEqual(result["mode"], "detect")
 
 
-class ContainModeTests(unittest.TestCase):
-    """contain mode: real SSM invocation, per docs/plan-phase2.md §2-3."""
-
-    def setUp(self) -> None:
-        self.securityhub_patcher = patch.object(handler, "securityhub", MagicMock())
-        self.mock_securityhub = self.securityhub_patcher.start()
-        self.addCleanup(self.securityhub_patcher.stop)
-
-        self.ssm_patcher = patch.object(handler, "ssm", MagicMock())
-        self.mock_ssm = self.ssm_patcher.start()
-        self.addCleanup(self.ssm_patcher.stop)
-        self.mock_ssm.start_automation_execution.return_value = {"AutomationExecutionId": "exec-123"}
+class ContainModeTests(SpokeAssumeRoleMixin, unittest.TestCase):
+    """contain mode: cross-account assume-role + SSM invocation, per
+    docs/plan-phase3.md §3-4.
+    """
 
     @staticmethod
-    def _env(automation_documents: dict[str, str]) -> dict[str, str]:
-        return {
-            "REMEDIATION_MODE": "contain",
-            "AUTOMATION_DOCUMENTS": json.dumps(automation_documents),
-        }
+    def _env(**overrides: str) -> dict[str, str]:
+        env = {"REMEDIATION_MODE": "contain"}
+        env.update(overrides)
+        return env
 
-    def test_success_invokes_ssm_with_s3_parameters_and_marks_resolved(self) -> None:
-        finding = _finding("S3.8", finding_id="f1", resource_arn="arn:aws:s3:::my-bucket")
-        with patch.dict(os.environ, self._env({"S3.8": "killice-dev-remediate-s3-8"})):
+    def test_success_assumes_spoke_role_and_invokes_ssm_with_s3_parameters(self) -> None:
+        finding = _finding(
+            "S3.8", finding_id="f1", resource_arn="arn:aws:s3:::my-bucket", account_id="999988887777"
+        )
+        with patch.dict(os.environ, self._env(ENVIRONMENT="dev")):
             result = handler.lambda_handler(_event(finding), context=None)
 
         self.assertEqual(result, {"processed": 1, "mode": "contain"})
-        self.mock_ssm.start_automation_execution.assert_called_once_with(
+        self.mock_sts.assume_role.assert_called_once_with(
+            RoleArn="arn:aws:iam::999988887777:role/killice-dev-spoke-remediation",
+            RoleSessionName="killice-orchestrator",
+        )
+        self.mock_spoke_ssm.start_automation_execution.assert_called_once_with(
             DocumentName="killice-dev-remediate-s3-8",
             Parameters={"BucketName": ["my-bucket"]},
         )
@@ -125,27 +155,42 @@ class ContainModeTests(unittest.TestCase):
             finding_id="f2",
             resource_arn="arn:aws:ec2:us-east-1:123456789012:security-group/sg-0abc123",
         )
-        with patch.dict(os.environ, self._env({"EC2.2": "killice-dev-remediate-ec2-2"})):
+        with patch.dict(os.environ, self._env(ENVIRONMENT="dev")):
             handler.lambda_handler(_event(finding), context=None)
 
-        self.mock_ssm.start_automation_execution.assert_called_once_with(
+        self.mock_spoke_ssm.start_automation_execution.assert_called_once_with(
             DocumentName="killice-dev-remediate-ec2-2",
             Parameters={"GroupId": ["sg-0abc123"]},
         )
 
-    def test_no_document_mapped_leaves_finding_new(self) -> None:
-        finding = _finding("S3.8", finding_id="f3")
-        with patch.dict(os.environ, self._env({})):  # no mapping for S3.8
+    def test_role_arn_and_document_name_use_the_environment_env_var(self) -> None:
+        finding = _finding("S3.8", finding_id="f3", account_id="555566667777")
+        with patch.dict(os.environ, self._env(ENVIRONMENT="prod")):
+            handler.lambda_handler(_event(finding), context=None)
+
+        self.mock_sts.assume_role.assert_called_once_with(
+            RoleArn="arn:aws:iam::555566667777:role/killice-prod-spoke-remediation",
+            RoleSessionName="killice-orchestrator",
+        )
+        self.mock_spoke_ssm.start_automation_execution.assert_called_once_with(
+            DocumentName="killice-prod-remediate-s3-8",
+            Parameters={"BucketName": ["example-bucket-f3"]},
+        )
+
+    def test_assume_role_failure_leaves_finding_new(self) -> None:
+        self.mock_sts.assume_role.side_effect = RuntimeError("access denied")
+        finding = _finding("S3.8", finding_id="f4")
+        with patch.dict(os.environ, self._env()):
             result = handler.lambda_handler(_event(finding), context=None)
 
         self.assertEqual(result, {"processed": 1, "mode": "contain"})
-        self.mock_ssm.start_automation_execution.assert_not_called()
+        self.mock_spoke_ssm.start_automation_execution.assert_not_called()
         self.mock_securityhub.batch_update_findings.assert_not_called()
 
     def test_ssm_failure_leaves_finding_new(self) -> None:
-        self.mock_ssm.start_automation_execution.side_effect = RuntimeError("boom")
-        finding = _finding("S3.8", finding_id="f4")
-        with patch.dict(os.environ, self._env({"S3.8": "killice-dev-remediate-s3-8"})):
+        self.mock_spoke_ssm.start_automation_execution.side_effect = RuntimeError("boom")
+        finding = _finding("S3.8", finding_id="f5")
+        with patch.dict(os.environ, self._env()):
             result = handler.lambda_handler(_event(finding), context=None)
 
         self.assertEqual(result, {"processed": 1, "mode": "contain"})
@@ -153,10 +198,17 @@ class ContainModeTests(unittest.TestCase):
 
     def test_mixed_success_and_failure_only_updates_the_successful_one(self) -> None:
         ok_finding = _finding("S3.8", finding_id="ok", resource_arn="arn:aws:s3:::ok-bucket")
-        unmapped_finding = _finding("EC2.2", finding_id="unmapped")  # no doc mapped for EC2.2
+        failing_finding = _finding("EC2.2", finding_id="failing")
 
-        with patch.dict(os.environ, self._env({"S3.8": "killice-dev-remediate-s3-8"})):
-            result = handler.lambda_handler(_event(ok_finding, unmapped_finding), context=None)
+        # Both findings assume their spoke role fine (default mock from
+        # setUp); only the second one's SSM call fails.
+        self.mock_spoke_ssm.start_automation_execution.side_effect = [
+            {"AutomationExecutionId": "exec-ok"},
+            RuntimeError("boom"),
+        ]
+
+        with patch.dict(os.environ, self._env()):
+            result = handler.lambda_handler(_event(ok_finding, failing_finding), context=None)
 
         self.assertEqual(result["processed"], 2)
         self.mock_securityhub.batch_update_findings.assert_called_once()
@@ -167,18 +219,8 @@ class ContainModeTests(unittest.TestCase):
         )
 
 
-class WorkflowStatusTests(unittest.TestCase):
+class WorkflowStatusTests(SpokeAssumeRoleMixin, unittest.TestCase):
     """Asserts each mode sets the workflow status CLAUDE.md documents for it."""
-
-    def setUp(self) -> None:
-        self.securityhub_patcher = patch.object(handler, "securityhub", MagicMock())
-        self.mock_securityhub = self.securityhub_patcher.start()
-        self.addCleanup(self.securityhub_patcher.stop)
-
-        self.ssm_patcher = patch.object(handler, "ssm", MagicMock())
-        self.mock_ssm = self.ssm_patcher.start()
-        self.addCleanup(self.ssm_patcher.stop)
-        self.mock_ssm.start_automation_execution.return_value = {"AutomationExecutionId": "exec-1"}
 
     def test_detect_mode_sets_notified(self) -> None:
         with patch.dict(os.environ, {"REMEDIATION_MODE": "detect"}):
@@ -188,11 +230,7 @@ class WorkflowStatusTests(unittest.TestCase):
         self.assertEqual(kwargs["Workflow"], {"Status": "NOTIFIED"})
 
     def test_contain_mode_success_sets_resolved_not_notified(self) -> None:
-        env = {
-            "REMEDIATION_MODE": "contain",
-            "AUTOMATION_DOCUMENTS": json.dumps({"S3.8": "killice-dev-remediate-s3-8"}),
-        }
-        with patch.dict(os.environ, env):
+        with patch.dict(os.environ, {"REMEDIATION_MODE": "contain"}):
             handler.lambda_handler(_event(_finding("S3.8")), context=None)
 
         _, kwargs = self.mock_securityhub.batch_update_findings.call_args
@@ -228,20 +266,11 @@ class WorkflowStatusTests(unittest.TestCase):
         self.mock_securityhub.batch_update_findings.assert_not_called()
 
 
-class MalformedFindingTests(unittest.TestCase):
+class MalformedFindingTests(SpokeAssumeRoleMixin, unittest.TestCase):
     """A malformed finding logs an error and does not block the rest of the batch."""
 
-    def setUp(self) -> None:
-        self.securityhub_patcher = patch.object(handler, "securityhub", MagicMock())
-        self.mock_securityhub = self.securityhub_patcher.start()
-        self.addCleanup(self.securityhub_patcher.stop)
-
-        self.ssm_patcher = patch.object(handler, "ssm", MagicMock())
-        self.mock_ssm = self.ssm_patcher.start()
-        self.addCleanup(self.ssm_patcher.stop)
-
     def test_finding_missing_required_field_is_skipped_not_fatal(self) -> None:
-        broken = {"Id": "broken-finding"}  # missing Compliance, Resources, ProductArn
+        broken = {"Id": "broken-finding"}  # missing Compliance, Resources, ProductArn, AwsAccountId
         good = _finding("S3.8", finding_id="good-finding")
 
         with patch.dict(os.environ, {"REMEDIATION_MODE": "detect"}):

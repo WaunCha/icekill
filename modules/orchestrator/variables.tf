@@ -10,7 +10,7 @@ variable "environment" {
 }
 
 variable "remediation_mode" {
-  description = "Controls whether the orchestrator acts on findings. detect: log only, never mutate or invoke SSM. contain: invokes the matching SSM Automation document for real. auto: reserved for a later phase; still logs \"not implemented\" and performs no mutation."
+  description = "Controls whether the orchestrator acts on findings. detect: log only, never mutate or assume a spoke role. contain: assumes killice-<environment>-spoke-remediation in the finding's own account and invokes the matching SSM Automation document there for real. auto: reserved for a later phase; still logs \"not implemented\" and performs no mutation."
   type        = string
   default     = "detect"
 
@@ -18,23 +18,6 @@ variable "remediation_mode" {
     condition     = contains(["detect", "contain", "auto"], var.remediation_mode)
     error_message = "remediation_mode must be one of: detect, contain, auto."
   }
-}
-
-variable "automation_documents" {
-  description = "Map of Security Hub control ID (e.g. \"S3.8\") to the SSM Automation document name that remediates it. Used at runtime, when remediation_mode is contain, to look up which document to invoke for a given finding. Required (non-empty) whenever remediation_mode is not detect."
-  type        = map(string)
-  default     = {}
-
-  validation {
-    condition     = var.remediation_mode == "detect" || length(var.automation_documents) > 0
-    error_message = "automation_documents must be non-empty when remediation_mode is contain or auto."
-  }
-}
-
-variable "automation_document_arns" {
-  description = "ARNs of the SSM Automation documents named in automation_documents. Used only to scope the ssm:StartAutomationExecution IAM permission; not read at runtime. Kept as a separate input rather than derived from automation_documents' values, since the real ARN is a module output, not something to reconstruct from a name."
-  type        = list(string)
-  default     = []
 }
 
 variable "log_level" {
