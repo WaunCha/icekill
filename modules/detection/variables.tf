@@ -28,3 +28,14 @@ variable "orchestrator_lambda_name" {
     error_message = "orchestrator_lambda_name must not be empty."
   }
 }
+
+variable "remediation_mode" {
+  description = "Must match modules/orchestrator's remediation_mode. detect and auto match NEW findings only; contain also matches NOTIFIED ones, so findings logged earlier in detect mode still get fixed."
+  type        = string
+  default     = "detect"
+
+  validation {
+    condition     = contains(["detect", "contain", "auto"], var.remediation_mode)
+    error_message = "remediation_mode must be one of: detect, contain, auto."
+  }
+}

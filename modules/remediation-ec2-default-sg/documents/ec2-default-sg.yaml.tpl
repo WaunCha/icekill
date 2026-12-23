@@ -2,9 +2,8 @@ description: |-
   ICEKILL remediation for Security Hub control EC2.2 (the VPC default
   security group should not allow inbound or outbound traffic). Reads the
   security group's current rules, then revokes every ingress and egress
-  rule found. Written and deployed in Phase 1 but not invoked by anything;
-  invocation from the orchestrator is a Phase 2 (contain/auto mode)
-  change. See docs/plan-phase1.md and CLAUDE.md in the repo root.
+  rule found. Fails if any rule is left afterwards. Started by the
+  orchestrator in contain mode. See CLAUDE.md in the repo root.
 schemaVersion: '0.3'
 assumeRole: '{{ AutomationAssumeRole }}'
 parameters:
@@ -63,7 +62,7 @@ mainSteps:
 
   - name: describeUpdatedSecurityGroup
     action: aws:executeAwsApi
-    description: Confirms the group has no rules left, for evidence.
+    description: Reads the group's rules after the fix, for evidence.
     inputs:
       Service: ec2
       Api: DescribeSecurityGroups
@@ -76,6 +75,19 @@ mainSteps:
       - Name: IpPermissionsEgress
         Selector: $.SecurityGroups[0].IpPermissionsEgress
         Type: MapList
+
+  - name: verifyNoRulesRemain
+    action: aws:executeScript
+    description: >-
+      Fails the execution if any rule is left. Needed because the revoke
+      steps continue on every error, not only the empty-list one.
+    inputs:
+      Runtime: python3.12
+      Handler: verify_no_rules
+      InputPayload:
+        GroupId: '{{ GroupId }}'
+      Script: |-
+        ${indent(8, verify_script)}
 
 outputs:
   - describeDefaultSecurityGroup.IpPermissions

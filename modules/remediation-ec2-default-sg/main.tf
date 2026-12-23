@@ -77,6 +77,7 @@ resource "aws_ssm_document" "ec2_default_sg" {
 
   content = templatefile("${path.module}/documents/ec2-default-sg.yaml.tpl", {
     automation_role_arn = aws_iam_role.ec2_default_sg_automation.arn
+    verify_script       = file("${path.module}/scripts/verify_no_rules.py")
   })
 
   tags = local.common_tags

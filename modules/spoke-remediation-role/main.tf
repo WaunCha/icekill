@@ -2,7 +2,7 @@
 # derives this exact name (icekill-<environment>-spoke-remediation) at
 # runtime to construct the ARN it assumes into, per the naming
 # convention in docs/plan-phase3.md §4. Renaming this resource's `name`
-# argument without updating handler.py's SPOKE_ROLE_NAME_TEMPLATE breaks
+# argument without updating handler.py's _spoke_role_arn breaks
 # every cross-account remediation call at once, silently, until the
 # first contain-mode invocation fails.
 locals {
@@ -33,6 +33,18 @@ locals {
         Effect   = "Allow"
         Action   = "ssm:StartAutomationExecution"
         Resource = var.automation_document_arns
+      },
+      # Starting an automation that runs as its own role means passing
+      # that role to SSM. The condition stops this role from passing them
+      # to any other service.
+      {
+        Sid      = "PassAutomationRolesToSsm"
+        Effect   = "Allow"
+        Action   = "iam:PassRole"
+        Resource = var.automation_role_arns
+        Condition = {
+          StringEquals = { "iam:PassedToService" = "ssm.amazonaws.com" }
+        }
       },
     ]
   })

@@ -129,7 +129,7 @@ run "assume_role_permission_scoped_to_spoke_role_name_pattern" {
 
   assert {
     condition     = !strcontains(local.orchestrator_permissions_policy, "iam:PassRole")
-    error_message = "no PassRole needed: the documents embed their AutomationAssumeRole as a default, see main.tf comment"
+    error_message = "the hub role must not hold PassRole; it belongs to each spoke role, which is what starts the automation"
   }
 }
 

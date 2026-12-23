@@ -20,6 +20,8 @@ wiring). Also invocable manually, for testing. Full contract:
   rendered via `templatefile()` so the IAM role's ARN (only known at
   apply time) can be baked in as the `AutomationAssumeRole` parameter's
   default.
+- `scripts/verify_no_rules.py`: the final check, embedded into the
+  document. Unit-tested in `tests/test_verify_no_rules.py`.
 - `tests/remediation-ec2-default-sg.tftest.hcl`: native `terraform test`
   using a mocked `aws` provider.
 
@@ -33,7 +35,10 @@ wiring). Also invocable manually, for testing. Full contract:
    `Egress` reject a call with an empty rule list, which happens when the
    group already has no rules in that direction (already EC2.2-compliant,
    not an actual failure).
-3. Describes the group again, for evidence the rules are gone.
+3. Describes the group again, for evidence.
+4. Runs `scripts/verify_no_rules.py`, which fails the execution if any
+   rule is left. `onFailure: Continue` hides every revoke error, not only
+   the empty-list one, so this step is what makes a denied revoke visible.
 
 The document only ever removes rules. Its IAM role has no
 `AuthorizeSecurityGroup*` permission at all.
@@ -50,7 +55,7 @@ The document only ever removes rules. Its IAM role has no
 |---|---|
 | `automation_document_name` | |
 | `automation_document_arn` | Wired into `modules/spoke-remediation-role`'s `automation_document_arns`, which is what actually grants a spoke role permission to start this document. |
-| `automation_role_arn` | The document's own execution role (what the automation's steps run as). Not consumed by any other module; exposed for visibility. |
+| `automation_role_arn` | The document's own execution role (what the automation's steps run as). Wired into `modules/spoke-remediation-role`'s `automation_role_arns`. |
 
 ## Testing it manually
 
@@ -69,7 +74,7 @@ A Security Hub EC2.2 finding's `Resources[0].Id` is the group's ARN
 
 ## Running the tests
 
-Run for real with terraform 1.15.8: 4/4 passing (unchanged by Phase 3;
+Run for real with terraform 1.15.8: 5/5 passing (unchanged by Phase 3;
 this module itself has no cross-account concerns, only the role that
 invokes it does).
 

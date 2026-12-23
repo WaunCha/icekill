@@ -10,8 +10,11 @@ the incoming Security Hub finding and, depending on `remediation_mode`:
   this Lambda's own account) and invokes the matching SSM Automation
   document there for real (`modules/remediation-s3-public-access` for
   S3.8, `modules/remediation-ec2-default-sg` for EC2.2). Marks the
-  finding `RESOLVED` on success; leaves it `NEW` on failure (the assume
-  fails, or the SSM call itself errors).
+  finding `NOTIFIED` once the document has started; Security Hub sets
+  `RESOLVED` itself when the control passes. Leaves the status unchanged
+  if the assume or the SSM call fails. Uses the finding's own region.
+  Skips `NOTIFIED` findings it did not set itself, and its own for an
+  hour after starting a fix (see "Loop protection" in CLAUDE.md).
 - `auto`: still an unimplemented placeholder, same as Phase 1. Logs "not
   implemented", marks `NOTIFIED`, mutates nothing.
 
@@ -67,16 +70,13 @@ pipeline; the role *name* is not wildcarded, which is the actual security
 boundary), only when `remediation_mode` isn't `detect`: a `detect`-only
 deployment gets no cross-account capability at all. No direct
 `ssm:StartAutomationExecution` in this module's own role as of Phase 3;
-that permission lives in each target account's spoke role instead. No
-`iam:PassRole` anywhere: the SSM documents embed their
-`AutomationAssumeRole` as a document default, and `handler.py` never
-overrides that parameter at invocation time. See the comment in `main.tf`
-for the source this was checked against.
+that permission, and the `iam:PassRole` that goes with it, live in each
+target account's spoke role instead.
 
 ## Running the tests
 
 Both suites have actually been run (terraform 1.15.8, python 3.12.10)
-and pass: 7/7 `terraform test` runs, 15/15 `unittest` cases. Running
+and pass: 7/7 `terraform test` runs, 25/25 `unittest` cases. Running
 `terraform test` under a mocked provider surfaced real bugs manual review
 missed more than once (Phase 1's `aws_iam_policy_document` mocking issue,
 Phase 2's mocked-ARN-format issue on `command = apply`); see the comments

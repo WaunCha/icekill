@@ -17,6 +17,7 @@ import json
 import os
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 # boto3.client() needs a resolvable region even though no network call
@@ -147,7 +148,23 @@ class ContainModeTests(SpokeAssumeRoleMixin, unittest.TestCase):
             Parameters={"BucketName": ["my-bucket"]},
         )
         _, kwargs = self.mock_securityhub.batch_update_findings.call_args
-        self.assertEqual(kwargs["Workflow"], {"Status": "RESOLVED"})
+        self.assertEqual(kwargs["Workflow"], {"Status": "NOTIFIED"})
+
+    def test_uses_the_findings_region_not_the_lambdas(self) -> None:
+        finding = _finding("S3.8")
+        finding["Region"] = "eu-west-1"
+        with patch.dict(os.environ, self._env()):
+            handler.lambda_handler(_event(finding), context=None)
+
+        self.assertEqual(self.mock_session_cls.call_args.kwargs["region_name"], "eu-west-1")
+
+    def test_falls_back_to_the_resource_region(self) -> None:
+        finding = _finding("S3.8")
+        finding["Resources"][0]["Region"] = "eu-west-3"
+        with patch.dict(os.environ, self._env()):
+            handler.lambda_handler(_event(finding), context=None)
+
+        self.assertEqual(self.mock_session_cls.call_args.kwargs["region_name"], "eu-west-3")
 
     def test_success_invokes_ssm_with_ec2_parameters(self) -> None:
         finding = _finding(
@@ -229,13 +246,13 @@ class WorkflowStatusTests(SpokeAssumeRoleMixin, unittest.TestCase):
         _, kwargs = self.mock_securityhub.batch_update_findings.call_args
         self.assertEqual(kwargs["Workflow"], {"Status": "NOTIFIED"})
 
-    def test_contain_mode_success_sets_resolved_not_notified(self) -> None:
+    def test_contain_mode_never_claims_resolved(self) -> None:
         with patch.dict(os.environ, {"REMEDIATION_MODE": "contain"}):
             handler.lambda_handler(_event(_finding("S3.8")), context=None)
 
         _, kwargs = self.mock_securityhub.batch_update_findings.call_args
-        self.assertEqual(kwargs["Workflow"], {"Status": "RESOLVED"})
-        self.assertNotEqual(kwargs["Workflow"]["Status"], "NOTIFIED")
+        self.assertEqual(kwargs["Workflow"], {"Status": "NOTIFIED"})
+        self.assertEqual(kwargs["Note"]["UpdatedBy"], handler.NOTE_AUTHOR_CONTAIN)
 
     def test_finding_identifiers_use_id_and_product_arn(self) -> None:
         finding = _finding("EC2.2", finding_id="finding-42")
@@ -264,6 +281,54 @@ class WorkflowStatusTests(SpokeAssumeRoleMixin, unittest.TestCase):
 
         self.assertEqual(result, {"processed": 0, "mode": "detect"})
         self.mock_securityhub.batch_update_findings.assert_not_called()
+
+
+class ContainEligibilityTests(SpokeAssumeRoleMixin, unittest.TestCase):
+    """Which NOTIFIED findings contain mode picks up, and which it must
+    skip. Getting this wrong either hides findings or loops forever.
+    """
+
+    def _starts(self, author: str | None, updated_at: str | None = None, status: str = "NOTIFIED") -> bool:
+        finding = _finding("S3.8")
+        finding["Workflow"]["Status"] = status
+        if author is not None:
+            finding["Note"] = {"Text": "x", "UpdatedBy": author}
+            if updated_at is not None:
+                finding["Note"]["UpdatedAt"] = updated_at
+        with patch.dict(os.environ, {"REMEDIATION_MODE": "contain"}):
+            handler.lambda_handler(_event(finding), context=None)
+        started = self.mock_spoke_ssm.start_automation_execution.called
+        self.assertEqual(self.mock_securityhub.batch_update_findings.called, started)
+        return started
+
+    @staticmethod
+    def _ago(**delta: int) -> str:
+        moment = datetime.now(timezone.utc) - timedelta(**delta)
+        return moment.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    def test_finding_logged_in_detect_mode_is_picked_up(self) -> None:
+        self.assertTrue(self._starts(handler.NOTE_AUTHOR_LOGGED, self._ago(seconds=5)))
+
+    def test_own_status_update_does_not_retrigger(self) -> None:
+        self.assertFalse(self._starts(handler.NOTE_AUTHOR_CONTAIN, self._ago(seconds=5)))
+
+    def test_still_failing_after_the_window_is_retried(self) -> None:
+        self.assertTrue(self._starts(handler.NOTE_AUTHOR_CONTAIN, self._ago(hours=2)))
+
+    def test_unreadable_timestamp_is_skipped(self) -> None:
+        self.assertFalse(self._starts(handler.NOTE_AUTHOR_CONTAIN, "not-a-date"))
+
+    def test_missing_timestamp_is_skipped(self) -> None:
+        self.assertFalse(self._starts(handler.NOTE_AUTHOR_CONTAIN))
+
+    def test_notified_by_a_person_is_left_alone(self) -> None:
+        self.assertFalse(self._starts("alice", self._ago(hours=48)))
+
+    def test_notified_without_a_note_is_left_alone(self) -> None:
+        self.assertFalse(self._starts(None))
+
+    def test_suppressed_is_left_alone(self) -> None:
+        self.assertFalse(self._starts(handler.NOTE_AUTHOR_LOGGED, status="SUPPRESSED"))
 
 
 class MalformedFindingTests(SpokeAssumeRoleMixin, unittest.TestCase):

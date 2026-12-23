@@ -60,10 +60,12 @@ tasks:
         ignore_error: true
 
   test:
-    desc: Run native `terraform test` suites (1.6+) for every module that has one.
+    desc: Run every module's `terraform test` suite and the Python unit tests.
     cmds:
       - for: { var: MODULES, split: ' ' }
         cmd: terraform -chdir={{.ITEM}} test
+      - python -m unittest modules.orchestrator.tests.test_handler
+      - python -m unittest discover -s modules/remediation-ec2-default-sg/tests
 
   plan:
     desc: Plan the single-account example. Never applies.

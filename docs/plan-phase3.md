@@ -1,5 +1,9 @@
 # Phase 3 Implementation Plan
 
+> Superseded in part: `contain` mode no longer sets `RESOLVED`, and the
+> spoke role now has `iam:PassRole` on the documents' roles. See
+> "Workflow status contract" in [CLAUDE.md](../CLAUDE.md).
+
 Status: **implementing.** Bigger architectural jump than Phase 2: this
 changes the account topology, not just the orchestrator's behavior.
 Several decisions here were made without a stop-and-confirm round (the

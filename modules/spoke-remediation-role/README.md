@@ -16,7 +16,8 @@ with a narrower job than the last:
    this module) is what the *Lambda* runs as.
 2. **This module's role** is what lets the hub *reach into* an account at
    all: trusts exactly `hub_orchestrator_role_arn`, can only
-   `ssm:StartAutomationExecution` on the ARNs passed in.
+   `ssm:StartAutomationExecution` on the document ARNs passed in and
+   `iam:PassRole` on those documents' own roles, to SSM only.
 3. Each SSM document's own `AutomationAssumeRole`
    (`modules/remediation-s3-public-access` /
    `modules/remediation-ec2-default-sg`) is what the *document's steps*
@@ -43,6 +44,7 @@ surfaces it.
 | `environment` | string | `"dev"` | Must match the value used for the hub's orchestrator deployment. |
 | `hub_orchestrator_role_arn` | string | (required) | The only principal trusted to assume this role. |
 | `automation_document_arns` | list(string) | (required, non-empty) | This account's own remediation document ARNs. |
+| `automation_role_arns` | list(string) | (required, non-empty, no wildcards) | The IAM roles those documents run as. |
 
 ## Outputs
 

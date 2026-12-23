@@ -32,7 +32,7 @@ flowchart TB
         SPOKE[spoke-remediation-role] --> DOCS[SSM Automation:<br/>S3.8 / EC2.2 fix]
     end
     L -->|detect mode: log only| CW[CloudWatch Logs]
-    L -->|Workflow.Status = NOTIFIED / RESOLVED| SH
+    L -->|Workflow.Status = NOTIFIED| SH
     L -->|contain mode only:<br/>sts:AssumeRole| SPOKE
 ```
 
@@ -147,11 +147,13 @@ not a structural change.
 - **`detect`** (default): logs the action that would be taken, marks the
   finding `NOTIFIED`, mutates nothing, never assumes a role.
 - **`contain`**: assumes `icekill-<environment>-spoke-remediation` in the
-  finding's own account and invokes the matching SSM Automation document
-  there for real. Marks the finding `RESOLVED` on success. On failure
-  (the assume fails, or the SSM call itself errors), leaves the finding
-  `NEW` rather than mark it with a status that would misrepresent what
-  happened.
+  finding's own account and region and starts the matching SSM Automation
+  document there for real. Marks the finding `NOTIFIED`, not `RESOLVED`:
+  Security Hub sets `RESOLVED` itself once the control passes. If the fix
+  cannot be started, the status is left unchanged. If the finding still
+  fails an hour or more later, the next Security Hub update retries it.
+  Findings logged earlier in `detect` mode are picked up the same way, so
+  after switching modes allow up to a day for them.
 - **`auto`**: still reserved for a later phase. Same placeholder as
   before: logs `"not implemented"`, marks `NOTIFIED`, mutates nothing.
 
@@ -168,20 +170,20 @@ not a structural change.
   account's spoke role instead.
 - Each spoke role trusts exactly one principal (the hub orchestrator's
   role) and can only `ssm:StartAutomationExecution` on that account's own
-  remediation document ARNs.
+  remediation document ARNs, plus `iam:PassRole` on those documents' own
+  execution roles, limited to `ssm.amazonaws.com`.
 - Each remediation module's IAM role is scoped to exactly the API calls
   its own SSM document makes. The EC2.2 role has no
   `AuthorizeSecurityGroup*` permission at all, since it only ever removes
-  rules. No `iam:PassRole` anywhere in the whole pipeline: the SSM
-  documents embed their execution role as a document-level default.
+  rules, and its document fails if any rule is left afterwards.
 - Workflow status reflects what actually happened, not a single value
   applied uniformly:
 
   | Outcome | Status |
   |---|---|
   | `detect` mode | `NOTIFIED` |
-  | `contain` mode, succeeded | `RESOLVED` |
-  | `contain` mode, failed | left `NEW`, no update at all |
+  | `contain` mode, fix started | `NOTIFIED`, then `RESOLVED` by Security Hub once the control passes |
+  | `contain` mode, fix could not start | unchanged, no update at all |
   | `auto` mode (placeholder) | `NOTIFIED` |
 
 - Full rationale in [CLAUDE.md](CLAUDE.md).
@@ -193,6 +195,7 @@ terraform fmt -recursive -check
 terraform validate   # per module and every example
 terraform test        # per module, mocked aws provider
 python -m unittest modules.orchestrator.tests.test_handler -v
+python -m unittest discover -s modules/remediation-ec2-default-sg/tests -v
 ```
 
 Every module ships its own `tests/*.tftest.hcl` using a mocked `aws`
@@ -200,7 +203,7 @@ provider, no real credentials required. The orchestrator's Lambda handler
 has a matching Python `unittest` suite that mocks the Security Hub, STS,
 and (via a mocked `boto3.Session`) per-account SSM clients. All of it has
 actually been run (terraform 1.15.8, python 3.12.10), not just reviewed:
-25/25 `terraform test` runs pass across the five modules, 15/15 Python
+29/29 `terraform test` runs pass across the five modules, 29/29 Python
 unit tests pass. Doing so surfaced real bugs a manual review had missed,
 more than once; see the comments in `modules/orchestrator/main.tf` and
 the affected `tests/*.tftest.hcl` files for what they were.
@@ -210,6 +213,12 @@ multi-account organization), and `task`/`aws` CLI are not yet installed
 in the environment this was built in, so the `Taskfile.yml` shortcuts are
 untested; use the `terraform`/`python` commands above directly until
 that's sorted out.
+
+Known limit: the orchestrator targets the region each finding came from,
+but `examples/multi-account/spoke` deploys to one region per account.
+Applying it to a second region in the same account collides on IAM role
+names. Until that is supported, a finding from a region with no documents
+fails to start and keeps its status.
 
 ## Roadmap
 

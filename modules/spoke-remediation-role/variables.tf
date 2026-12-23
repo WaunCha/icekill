@@ -28,3 +28,15 @@ variable "automation_document_arns" {
     error_message = "automation_document_arns must be non-empty: a spoke role with nothing to invoke is a deployment mistake, not a valid minimal configuration."
   }
 }
+
+variable "automation_role_arns" {
+  description = "ARNs of the IAM roles those documents run as (the automation_role_arn output of each remediation module). Starting a document requires iam:PassRole on its role."
+  type        = list(string)
+
+  validation {
+    condition = length(var.automation_role_arns) > 0 && alltrue([
+      for arn in var.automation_role_arns : can(regex("^arn:aws[a-zA-Z-]*:iam::[0-9]{12}:role/[^*]+$", arn))
+    ])
+    error_message = "automation_role_arns must be a non-empty list of specific IAM role ARNs, no wildcards."
+  }
+}

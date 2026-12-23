@@ -20,7 +20,8 @@ to try ICEKILL. For the actual multi-account topology, see
     the finding `NOTIFIED`. Never mutates anything, never assumes a role.
   - `contain`: assumes this account's own spoke role (see below) and
     actually invokes the matching SSM Automation document. Marks the
-    finding `RESOLVED` on success, leaves it `NEW` on failure.
+    finding `NOTIFIED` once the fix starts; Security Hub marks it
+    `RESOLVED` when the control passes.
   - `auto`: still an unimplemented placeholder.
 - Two SSM Automation documents implementing the real fixes for S3.8 and
   EC2.2, invocable manually regardless of mode.
@@ -90,16 +91,17 @@ workflow status contract:
 2. Trigger an S3.8 or EC2.2 finding, same as above.
 3. Watch the log group for an `"invoked <document-name> via <spoke-role-arn>"`
    action and an `automation_execution_id`.
-4. Confirm the finding's workflow status flips to `RESOLVED`, and that
-   the underlying misconfiguration (the public bucket, the open default
-   SG) is actually fixed.
+4. Confirm the finding's workflow status flips to `NOTIFIED`, that the
+   automation execution ends in `Success`, and that the underlying
+   misconfiguration (the public bucket, the open default SG) is actually
+   fixed. Security Hub flips the finding to `RESOLVED` on its next check,
+   which can take up to a day.
 5. To see the failure path: `AwsAccountId` on a finding never matches an
    account with no spoke role deployed (not possible in this
    single-account example, since it's self-trusting by construction),
    so instead try a control this repo doesn't cover, or temporarily
-   remove the spoke role's SSM permission, and confirm the finding is
-   left `NEW` rather than marked with a status that would misrepresent
-   what happened.
+   remove the spoke role's SSM permission, and confirm the finding's
+   status is left unchanged rather than misrepresenting what happened.
 
 ## Outputs
 

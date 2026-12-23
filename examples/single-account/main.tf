@@ -42,12 +42,18 @@ module "spoke_remediation_role" {
     module.remediation_s3_public_access.automation_document_arn,
     module.remediation_ec2_default_sg.automation_document_arn,
   ]
+
+  automation_role_arns = [
+    module.remediation_s3_public_access.automation_role_arn,
+    module.remediation_ec2_default_sg.automation_role_arn,
+  ]
 }
 
 module "detection" {
   source = "../../modules/detection"
 
   environment              = var.environment
+  remediation_mode         = var.remediation_mode
   orchestrator_lambda_arn  = module.orchestrator.lambda_function_arn
   orchestrator_lambda_name = module.orchestrator.lambda_function_name
 }

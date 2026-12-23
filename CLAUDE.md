@@ -204,10 +204,8 @@ variable "remediation_mode" {
   in the example's README, not something to silently work around by
   adding a `GeneratorId` fallback.
 - Pattern also filters `RecordState = ACTIVE`, `Compliance.Status =
-  FAILED`, and `Workflow.Status = NEW`. The last one is what prevents the
-  rule from re-matching a finding the orchestrator already processed,
-  for any finding the orchestrator actually updates (see below: not
-  every outcome updates the finding).
+  FAILED`, and `Workflow.Status`: `NEW` only in `detect` and `auto` mode,
+  `NEW` or `NOTIFIED` in `contain` mode (see "Loop protection" below).
 
 ## Workflow status contract
 
@@ -217,15 +215,30 @@ a single value applied uniformly:
 | Outcome | `Workflow.Status` | Why |
 |---|---|---|
 | `detect` mode | `NOTIFIED` | Seen and logged, nothing fixed. `RESOLVED` would claim a fix that didn't happen. |
-| `contain` mode, automation invoked successfully | `RESOLVED` | The misconfiguration is actually fixed now; `NOTIFIED` would understate it. |
-| `contain` mode, assume-role or automation failed, or an unrecognized control | *(left `NEW`, no `BatchUpdateFindings` call at all)* | Nothing succeeded. Marking it any other status would look like something happened. No retry/alerting exists yet, so `NEW` keeps it visible as needing attention. |
+| `contain` mode, automation started | `NOTIFIED` | Starting a fix does not prove it worked. Security Hub sets `RESOLVED` itself when the control next passes. The orchestrator never sets `RESOLVED`. |
+| `contain` mode, assume-role or start call failed, or an unrecognized control | *(unchanged, no `BatchUpdateFindings` call at all)* | Nothing started. Marking it any other status would look like something happened. |
 | `auto` mode (still unimplemented) | `NOTIFIED` | Same placeholder as Phase 1; nothing happened. |
 
-This is what breaks the detection loop for everything except contain-mode
-failures: a `NOTIFIED` or `RESOLVED` finding no longer matches the
-`Workflow.Status = NEW` filter. A finding left `NEW` after a failed
-`contain` attempt is a deliberate exception, not an oversight: see
-`docs/plan-phase2.md` §2 and `docs/plan-phase3.md` §3.
+This replaces the contract in `docs/plan-phase2.md` and
+`docs/plan-phase3.md`, which set `RESOLVED` as soon as the automation
+started and so could hide a fix that failed.
+
+### Loop protection
+
+Every `BatchUpdateFindings` call makes Security Hub emit another
+Imported event. In `detect` mode the rule ignores it, because the finding
+is no longer `NEW`. `contain` mode has to accept `NOTIFIED` findings, so
+`handler.py`'s `_should_contain` is what prevents a loop. It reads the
+finding's `Note.UpdatedBy`:
+
+- `icekill-orchestrator`: only logged so far, so act on it.
+- `icekill-containment`: a fix was already started. Skip it for one hour,
+  then retry, because a finding that is still failing by then was not
+  fixed.
+- Anything else, or no note: a person or another tool owns it. Skip it.
+
+Do not widen the event pattern or change those note authors without
+keeping this check intact.
 
 ## Scope discipline (Phase 3)
 
@@ -235,9 +248,9 @@ failures: a `NOTIFIED` or `RESOLVED` finding no longer matches the
   across accounts by Security Hub's own delegated-administrator
   mechanism (an assumed prerequisite, not something this repo configures)
 - Lambda orchestrator: `detect` mode logs and marks `NOTIFIED`; `contain`
-  mode assumes a per-account spoke role and invokes the matching SSM
-  Automation document there, marking `RESOLVED` on success, leaving `NEW`
-  on failure
+  mode assumes a per-account spoke role and starts the matching SSM
+  Automation document there, marking `NOTIFIED` once started and leaving
+  the status unchanged if the start fails
 - Two SSM Automation documents (S3.8 fix, EC2.2 fix), deployed per
   account, invoked cross-account by the orchestrator in `contain` mode
   via `modules/spoke-remediation-role`
@@ -269,8 +282,8 @@ stop and ask. Don't build a "just in case" placeholder module for them.
 - The Terraform/provider version pins above
 - The Phase 3 scope boundaries listed above
 - The finding-match field (`SecurityControlId`) decision
-- The workflow status contract in the table above (`RESOLVED` on contain
-  success, leave `NEW` on contain failure, `NOTIFIED` for `detect`/`auto`)
+- The workflow status contract in the table above (the orchestrator never
+  sets `RESOLVED`) and the loop protection that goes with it
 - Module directory boundaries once implementation is approved and merged
 - The decision that `auto` mode stays an unimplemented placeholder
 - The naming-convention-over-explicit-wiring design for cross-account

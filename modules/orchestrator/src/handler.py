@@ -9,10 +9,12 @@ once Security Hub's delegated-administrator aggregation is configured
   NOTIFIED. Never mutates anything, never assumes a role.
 - contain: assumes icekill-<ENVIRONMENT>-spoke-remediation in the
   finding's own account (AwsAccountId, not necessarily this Lambda's own
-  account) and invokes the matching SSM Automation document there for
-  real. On success, marks the finding RESOLVED. On failure (the assume
-  or the SSM call errors), leaves the finding NEW and does not call
-  BatchUpdateFindings at all, so it stays visible as needing attention.
+  account) and in the finding's own region, and starts the matching SSM
+  Automation document there. Once started, marks the finding NOTIFIED,
+  never RESOLVED: starting a fix does not prove it worked. Security Hub
+  sets RESOLVED itself when the control next passes. If the start fails
+  (the assume or the SSM call errors), does not call BatchUpdateFindings
+  at all, so the finding's status is left as it was.
 - auto: reserved for a later phase. Logs "not implemented", marks
   NOTIFIED, mutates nothing, same as Phase 1.
 
@@ -28,6 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import boto3
@@ -65,8 +68,20 @@ MAX_BATCH_SIZE = 100
 # string literals, so the reasoning behind each one is traceable back
 # here instead of scattered across call sites.
 WORKFLOW_STATUS_DETECT = "NOTIFIED"
-WORKFLOW_STATUS_CONTAIN_SUCCESS = "RESOLVED"
+WORKFLOW_STATUS_CONTAIN_STARTED = "NOTIFIED"
 WORKFLOW_STATUS_NOT_IMPLEMENTED = "NOTIFIED"
+
+# Written to the finding's Note.UpdatedBy, and read back by
+# _should_contain to tell "only logged so far" from "fix already started".
+NOTE_AUTHOR_LOGGED = "icekill-orchestrator"
+NOTE_AUTHOR_CONTAIN = "icekill-containment"
+
+# Every BatchUpdateFindings call makes Security Hub emit another Imported
+# event, including the one contain mode makes after starting a fix. This
+# window is what stops that event from starting the fix again, forever.
+# Past it, a finding that is still FAILED means the fix did not work, so
+# the next event (Security Hub rechecks at least daily) retries it.
+CONTAIN_RETRY_AFTER = timedelta(hours=1)
 
 
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -81,6 +96,11 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     processed: list[dict[str, str | None]] = []
     for finding in findings:
         try:
+            if mode == "contain" and not _should_contain(finding):
+                logger.info(
+                    json.dumps({"event": "finding_skipped", "mode": mode, "finding_id": finding["Id"]})
+                )
+                continue
             processed.append(_process_finding(finding, mode, environment))
         except (KeyError, TypeError, IndexError) as exc:
             # A malformed finding should not block the rest of the batch.
@@ -94,7 +114,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 )
             )
 
-    _update_workflow_status(processed, log_stream)
+    _update_workflow_status(processed, log_stream, mode)
 
     return {"processed": len(processed), "mode": mode}
 
@@ -103,12 +123,43 @@ def _extract_findings(event: dict[str, Any]) -> list[dict[str, Any]]:
     return event.get("detail", {}).get("findings", [])
 
 
+def _should_contain(finding: dict[str, Any]) -> bool:
+    """Whether contain mode should act on this finding now.
+
+    NEW findings: always. NOTIFIED findings: only if this orchestrator
+    set that status, either in detect mode (logged, never fixed) or in
+    contain mode longer than CONTAIN_RETRY_AFTER ago (the fix did not
+    work). A NOTIFIED set by a person or another tool is left to them.
+    """
+    status = finding.get("Workflow", {}).get("Status", "NEW")
+    if status == "NEW":
+        return True
+    if status != "NOTIFIED":
+        return False
+
+    note = finding.get("Note") or {}
+    if note.get("UpdatedBy") == NOTE_AUTHOR_LOGGED:
+        return True
+    if note.get("UpdatedBy") != NOTE_AUTHOR_CONTAIN:
+        return False
+
+    try:
+        started = datetime.fromisoformat(note["UpdatedAt"].replace("Z", "+00:00"))
+        return datetime.now(timezone.utc) - started >= CONTAIN_RETRY_AFTER
+    except (KeyError, AttributeError, TypeError, ValueError):
+        # Unknown age: skip. Acting could loop, see CONTAIN_RETRY_AFTER.
+        return False
+
+
 def _process_finding(finding: dict[str, Any], mode: str, environment: str) -> dict[str, str | None]:
     control_id = finding["Compliance"]["SecurityControlId"]
     resource_arn = finding["Resources"][0]["Id"]
     finding_id = finding["Id"]
     product_arn = finding["ProductArn"]
     account_id = finding["AwsAccountId"]
+    # With cross-region aggregation the finding may come from a region
+    # other than this Lambda's. None falls back to the Lambda's region.
+    region = finding.get("Region") or finding["Resources"][0].get("Region")
 
     record = {
         "event": "remediation_decision",
@@ -117,6 +168,7 @@ def _process_finding(finding: dict[str, Any], mode: str, environment: str) -> di
         "resource_arn": resource_arn,
         "finding_id": finding_id,
         "account_id": account_id,
+        "region": region,
     }
 
     if mode == "detect":
@@ -126,7 +178,9 @@ def _process_finding(finding: dict[str, Any], mode: str, environment: str) -> di
         workflow_status = WORKFLOW_STATUS_DETECT
 
     elif mode == "contain":
-        workflow_status = _invoke_containment(control_id, resource_arn, account_id, environment, record)
+        workflow_status = _invoke_containment(
+            control_id, resource_arn, account_id, region, environment, record
+        )
 
     else:
         # auto: accepted by the variable contract, not yet implemented.
@@ -151,17 +205,17 @@ def _invoke_containment(
     control_id: str,
     resource_arn: str,
     account_id: str,
+    region: str | None,
     environment: str,
     record: dict[str, Any],
 ) -> str | None:
-    """Assumes the target account's spoke role and invokes its local
-    SSM Automation document for control_id.
+    """Assumes the target account's spoke role and starts its local
+    SSM Automation document for control_id, in the finding's region.
 
-    Returns the workflow status to apply: RESOLVED on success, None on
+    Returns the workflow status to apply: NOTIFIED once started, None on
     any failure (unknown control, the assume-role call failing, the SSM
-    call itself erroring). None means "leave this finding NEW, do not
-    call BatchUpdateFindings for it at all" per the failure-handling
-    contract in CLAUDE.md and docs/plan-phase2.md/plan-phase3.md.
+    call itself erroring). None means "do not call BatchUpdateFindings
+    for this finding at all" per the contract in CLAUDE.md.
     """
     suffix = CONTROL_DOCUMENT_SUFFIXES.get(control_id)
     if not suffix:
@@ -179,7 +233,7 @@ def _invoke_containment(
     # the same "one finding's failure should not look like a false
     # success" reasoning as the rest of this handler.
     try:
-        spoke_ssm = _assume_spoke_ssm_client(role_arn)
+        spoke_ssm = _assume_spoke_ssm_client(role_arn, region)
         parameters = _automation_parameters(control_id, resource_arn)
         response = spoke_ssm.start_automation_execution(
             DocumentName=document_name,
@@ -196,12 +250,12 @@ def _invoke_containment(
     record["action"] = f"invoked {document_name} via {role_arn}"
     record["automation_execution_id"] = response["AutomationExecutionId"]
     logger.info(json.dumps(record))
-    return WORKFLOW_STATUS_CONTAIN_SUCCESS
+    return WORKFLOW_STATUS_CONTAIN_STARTED
 
 
-def _assume_spoke_ssm_client(role_arn: str):
-    """Assumes role_arn and returns an SSM client scoped to that
-    session's credentials. Used even when the target account is this
+def _assume_spoke_ssm_client(role_arn: str, region: str | None):
+    """Assumes role_arn and returns an SSM client for region, scoped to
+    that session's credentials. Used even when the target account is this
     Lambda's own account (a single-account deployment's spoke role
     trusts itself): one code path for both topologies, not a
     same-account special case. See docs/plan-phase3.md §3 and §6.
@@ -215,6 +269,7 @@ def _assume_spoke_ssm_client(role_arn: str):
         aws_access_key_id=credentials["AccessKeyId"],
         aws_secret_access_key=credentials["SecretAccessKey"],
         aws_session_token=credentials["SessionToken"],
+        region_name=region,
     )
     return session.client("ssm")
 
@@ -241,15 +296,20 @@ def _automation_parameters(control_id: str, resource_arn: str) -> dict[str, list
     raise ValueError(f"no automation parameter mapping for control {control_id}")
 
 
-def _update_workflow_status(processed: list[dict[str, str | None]], log_stream: str) -> None:
+def _update_workflow_status(
+    processed: list[dict[str, str | None]], log_stream: str, mode: str
+) -> None:
     # Findings with no status decision (contain-mode failures, or
     # findings for an unrecognized control) are left untouched on
-    # purpose: still NEW, so they surface as needing manual attention
-    # rather than getting swept under a status update that didn't
-    # actually resolve anything.
+    # purpose, rather than getting swept under a status update that
+    # describes something that didn't happen.
     actionable = [item for item in processed if item["workflow_status"] is not None]
     if not actionable:
         return
+
+    contain = mode == "contain"
+    note_author = NOTE_AUTHOR_CONTAIN if contain else NOTE_AUTHOR_LOGGED
+    outcome = "remediation started" if contain else "logged, no action taken"
 
     # Grouped by (product_arn, workflow_status): BatchUpdateFindings
     # applies one Workflow.Status per call, and separately requires
@@ -260,7 +320,7 @@ def _update_workflow_status(processed: list[dict[str, str | None]], log_stream: 
         groups.setdefault(key, []).append(item)
 
     for (product_arn, status), items in groups.items():
-        note_text = f"ICEKILL orchestrator: {status.lower()}. See CloudWatch log stream {log_stream}."
+        note_text = f"ICEKILL orchestrator: {outcome}. See CloudWatch log stream {log_stream}."
 
         for start in range(0, len(items), MAX_BATCH_SIZE):
             batch = items[start : start + MAX_BATCH_SIZE]
@@ -274,5 +334,5 @@ def _update_workflow_status(processed: list[dict[str, str | None]], log_stream: 
             securityhub.batch_update_findings(
                 FindingIdentifiers=identifiers,
                 Workflow={"Status": status},
-                Note={"Text": note_text, "UpdatedBy": "icekill-orchestrator"},
+                Note={"Text": note_text, "UpdatedBy": note_author},
             )

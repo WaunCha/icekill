@@ -11,6 +11,9 @@ variables {
   automation_document_arns = [
     "arn:aws:ssm:us-east-1:222222222222:document/icekill-test-remediate-s3-8",
   ]
+  automation_role_arns = [
+    "arn:aws:iam::222222222222:role/icekill-test-remediate-s3-8",
+  ]
 }
 
 run "rejects_malformed_hub_orchestrator_role_arn" {
@@ -35,6 +38,36 @@ run "rejects_empty_automation_document_arns" {
   expect_failures = [
     var.automation_document_arns,
   ]
+}
+
+run "rejects_wildcard_automation_role_arns" {
+  command = plan
+
+  variables {
+    automation_role_arns = ["arn:aws:iam::222222222222:role/*"]
+  }
+
+  expect_failures = [
+    var.automation_role_arns,
+  ]
+}
+
+run "pass_role_limited_to_the_given_roles_and_ssm" {
+  command = plan
+
+  assert {
+    condition = one([
+      for s in jsondecode(local.permissions_policy).Statement : s if s.Action == "iam:PassRole"
+    ]).Resource == ["arn:aws:iam::222222222222:role/icekill-test-remediate-s3-8"]
+    error_message = "PassRole must cover exactly the automation roles passed in"
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(local.permissions_policy).Statement : s if s.Action == "iam:PassRole"
+    ]).Condition.StringEquals["iam:PassedToService"] == "ssm.amazonaws.com"
+    error_message = "PassRole must be limited to SSM"
+  }
 }
 
 run "role_name_matches_the_convention_orchestrator_relies_on" {

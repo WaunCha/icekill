@@ -1,5 +1,9 @@
 # Phase 2 Implementation Plan
 
+> Superseded in part: `contain` mode no longer sets `RESOLVED`, and the
+> spoke role now has `iam:PassRole` on the documents' roles. See
+> "Workflow status contract" in [CLAUDE.md](../CLAUDE.md).
+
 Status: **approved, implementing.** Builds on
 [docs/plan-phase1.md](plan-phase1.md); read that first for the pipeline
 shape and Phase 1 module contracts, which this phase extends rather than

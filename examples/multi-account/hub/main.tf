@@ -17,6 +17,7 @@ module "detection" {
   source = "../../../modules/detection"
 
   environment              = var.environment
+  remediation_mode         = var.remediation_mode
   orchestrator_lambda_arn  = module.orchestrator.lambda_function_arn
   orchestrator_lambda_name = module.orchestrator.lambda_function_name
 }

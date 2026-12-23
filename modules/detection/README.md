@@ -18,6 +18,7 @@ Lambda. Full contract: [docs/plan-phase1.md](../../docs/plan-phase1.md) §4.1,
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | string | `"dev"` | Used in resource naming and tags. |
+| `remediation_mode` | string | `"detect"` | Must match the orchestrator's. `contain` also matches `NOTIFIED` findings; other modes match `NEW` only. |
 | `orchestrator_lambda_arn` | string | (required) | ARN of the orchestrator Lambda to invoke. Pass `module.orchestrator.lambda_function_arn`. |
 | `orchestrator_lambda_name` | string | (required) | Name of the orchestrator Lambda, used to scope the invoke permission. Pass `module.orchestrator.lambda_function_name`. |
 
@@ -45,7 +46,7 @@ tries to detect or work around.
 
 ## Running the tests
 
-Run for real with terraform 1.15.8: 5/5 passing.
+Run for real with terraform 1.15.8: 6/6 passing.
 
 ```bash
 terraform init

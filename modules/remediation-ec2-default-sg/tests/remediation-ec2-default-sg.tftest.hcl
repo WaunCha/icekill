@@ -4,7 +4,7 @@
 # templatefile(), which is only known after apply (mocked provider or
 # not; see that run block for why).
 #
-# Run for real (terraform 1.15.8): 4/4 passing.
+# Run for real (terraform 1.15.8): 5/5 passing.
 #
 # Run from this module's directory:
 #   terraform test
@@ -63,6 +63,27 @@ run "document_content_calls_the_expected_ec2_apis" {
   assert {
     condition     = !strcontains(aws_ssm_document.ec2_default_sg.content, "AuthorizeSecurityGroup")
     error_message = "Document must only ever remove rules, never add them"
+  }
+}
+
+run "document_fails_if_rules_remain" {
+  # apply, not plan: same reason as the run block above. yamldecode also
+  # proves the embedded script did not break the document's YAML.
+  command = apply
+
+  assert {
+    condition     = reverse(yamldecode(aws_ssm_document.ec2_default_sg.content).mainSteps)[0].name == "verifyNoRulesRemain"
+    error_message = "Verification must be the last step"
+  }
+
+  assert {
+    condition     = try(reverse(yamldecode(aws_ssm_document.ec2_default_sg.content).mainSteps)[0].onFailure, "Abort") == "Abort"
+    error_message = "A failed verification must fail the execution"
+  }
+
+  assert {
+    condition     = trimspace(reverse(yamldecode(aws_ssm_document.ec2_default_sg.content).mainSteps)[0].inputs.Script) == trimspace(file("scripts/verify_no_rules.py"))
+    error_message = "The embedded script must match scripts/verify_no_rules.py exactly"
   }
 }
 

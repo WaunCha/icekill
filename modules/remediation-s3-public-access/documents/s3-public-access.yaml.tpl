@@ -1,9 +1,8 @@
 description: |-
   ICEKILL remediation for Security Hub control S3.8 (S3 Block Public Access
   should be enabled). Blocks all four public access settings on the given
-  bucket. Written and deployed in Phase 1 but not invoked by anything;
-  invocation from the orchestrator is a Phase 2 (contain/auto mode) change.
-  See docs/plan-phase1.md and CLAUDE.md in the repo root.
+  bucket. Started by the orchestrator in contain mode. See CLAUDE.md in
+  the repo root.
 schemaVersion: '0.3'
 assumeRole: '{{ AutomationAssumeRole }}'
 parameters:
