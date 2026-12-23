@@ -104,12 +104,20 @@ resource "aws_iam_role_policy" "orchestrator" {
 }
 
 resource "aws_cloudwatch_log_group" "orchestrator" {
+  #checkov:skip=CKV_AWS_158:Logs hold finding IDs and ARNs, no secrets. The default CloudWatch encryption is enough.
+  #checkov:skip=CKV_AWS_338:Retention is set by lambda_log_retention_days. 30 days keeps the example cheap.
   name              = "/aws/lambda/${local.name_prefix}-orchestrator"
   retention_in_days = var.lambda_log_retention_days
   tags              = local.common_tags
 }
 
 resource "aws_lambda_function" "orchestrator" {
+  #checkov:skip=CKV_AWS_116:Known gap. A dead-letter queue and failure alarm are on the README roadmap.
+  #checkov:skip=CKV_AWS_115:Low event volume. Reserving concurrency can fail in new accounts with a low quota.
+  #checkov:skip=CKV_AWS_117:Only calls public AWS APIs, so a VPC would add a NAT gateway or endpoints for no benefit.
+  #checkov:skip=CKV_AWS_173:Environment variables hold the mode, log level and environment name, no secrets.
+  #checkov:skip=CKV_AWS_272:The zip is built from this repo at deploy time, there is no separate signing pipeline.
+  #checkov:skip=CKV_AWS_50:One short function with structured logs, tracing would add little.
   function_name = "${local.name_prefix}-orchestrator"
   description   = "ICEKILL orchestrator: logs (detect) or invokes (contain) remediation for Security Hub findings (S3.8, EC2.2)."
   role          = aws_iam_role.orchestrator.arn

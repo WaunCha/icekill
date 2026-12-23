@@ -43,6 +43,7 @@ icekill/
 ├── Taskfile.yml                       # task runner, see "Windows constraints" below
 ├── .gitattributes                     # enforces LF
 ├── .gitignore
+├── .github/workflows/ci.yml           # tests and security scan on every push
 ├── docs/
 │   ├── plan-phase1.md                 # Phase 1 implementation plan
 │   ├── plan-phase2.md                 # Phase 2 implementation plan
@@ -308,8 +309,11 @@ task plan     # plans examples/single-account only, never applies
 ```
 
 `task check` runs `fmt:check` + `validate` + `lint` as a single pre-commit
-bundle. There is still no CI pipeline. Adding one is noted in the README
-roadmap, not built ahead of schedule.
+bundle. CI (`.github/workflows/ci.yml`) runs format, validate, every
+test suite and Checkov on each push to `main` and each pull request. It
+has no AWS credentials and must stay that way. Actions are pinned to
+commit SHAs. A new module or example must be added to its matrix. A
+Checkov skip goes inline on the resource, with a reason.
 
 Never run `terraform apply` in this repo without a reviewed plan artifact
 and explicit go-ahead. This applies doubly to `examples/single-account`

@@ -1,5 +1,7 @@
 # ICEKILL
 
+[![CI](https://github.com/WaunCha/icekill/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/WaunCha/icekill/actions/workflows/ci.yml)
+
 A multi-account AWS incident response toolkit in Terraform. Security Hub
 raises a finding, EventBridge routes it to a Lambda orchestrator, and the
 orchestrator decides whether to act, by how much, and in which account.
@@ -198,6 +200,11 @@ python -m unittest modules.orchestrator.tests.test_handler -v
 python -m unittest discover -s modules/remediation-ec2-default-sg/tests -v
 ```
 
+GitHub Actions runs all of this, plus a Checkov security scan, on every
+push to `main` and every pull request, with no AWS credentials. Checkov
+findings that are accepted rather than fixed are skipped inline, each
+with its reason, in `modules/orchestrator/main.tf`.
+
 Every module ships its own `tests/*.tftest.hcl` using a mocked `aws`
 provider, no real credentials required. The orchestrator's Lambda handler
 has a matching Python `unittest` suite that mocks the Security Hub, STS,
@@ -224,6 +231,7 @@ fails to start and keeps its status.
 
 - Phase 4: evidence bucket and preservation step ahead of any
   remediation.
+- Dead-letter queue and failure alarm for the orchestrator.
 - Later: `auto` mode; SSM's native cross-account `TargetLocations`
   execution model as an alternative to the hand-rolled assume-role this
   repo uses now; Step Functions if the orchestration outgrows a single
