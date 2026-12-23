@@ -1,4 +1,4 @@
-# KILLICE
+# ICEKILL
 
 A multi-account AWS incident response toolkit in Terraform. Security Hub
 raises a finding, EventBridge routes it to a Lambda orchestrator, and the
@@ -6,7 +6,7 @@ orchestrator decides whether to act, by how much, and in which account.
 
 ## Overview
 
-KILLICE automates the first steps of AWS incident response: notice a
+ICEKILL automates the first steps of AWS incident response: notice a
 misconfiguration Security Hub already flagged, decide what to do about
 it, and either log the decision or act on it, depending on how much you
 trust the pipeline yet, and act in whichever account the misconfiguration
@@ -42,7 +42,7 @@ aggregation surfaces every member account's findings in the hub's
 EventBridge feed automatically. `remediation_mode` controls the last
 edge: in `detect` mode (the default) the orchestrator never assumes a
 role or touches another account; in `contain` mode it assumes
-`killice-<environment>-spoke-remediation` in the finding's own account
+`icekill-<environment>-spoke-remediation` in the finding's own account
 (hub or member, doesn't matter, same code path either way) and invokes
 the fix there.
 
@@ -146,7 +146,7 @@ not a structural change.
 
 - **`detect`** (default): logs the action that would be taken, marks the
   finding `NOTIFIED`, mutates nothing, never assumes a role.
-- **`contain`**: assumes `killice-<environment>-spoke-remediation` in the
+- **`contain`**: assumes `icekill-<environment>-spoke-remediation` in the
   finding's own account and invokes the matching SSM Automation document
   there for real. Marks the finding `RESOLVED` on success. On failure
   (the assume fails, or the SSM call itself errors), leaves the finding
@@ -160,7 +160,7 @@ not a structural change.
 - The orchestrator's IAM role can always call
   `securityhub:BatchUpdateFindings` and write to its own CloudWatch Logs
   group. It gets `sts:AssumeRole`, scoped to
-  `arn:aws:iam::*:role/killice-<environment>-spoke-remediation` (account
+  `arn:aws:iam::*:role/icekill-<environment>-spoke-remediation` (account
   ID wildcarded on purpose, since it's unknowable for an org-wide
   pipeline; the role *name* is the real boundary), only when
   `remediation_mode` isn't `detect`. No direct `ssm:StartAutomationExecution`
