@@ -1,15 +1,15 @@
 # The role name here is load-bearing: modules/orchestrator's handler.py
-# derives this exact name (killice-<environment>-spoke-remediation) at
+# derives this exact name (icekill-<environment>-spoke-remediation) at
 # runtime to construct the ARN it assumes into, per the naming
 # convention in docs/plan-phase3.md §4. Renaming this resource's `name`
 # argument without updating handler.py's SPOKE_ROLE_NAME_TEMPLATE breaks
 # every cross-account remediation call at once, silently, until the
 # first contain-mode invocation fails.
 locals {
-  name_prefix = "killice-${var.environment}"
+  name_prefix = "icekill-${var.environment}"
 
   common_tags = {
-    Project     = "killice"
+    Project     = "icekill"
     Environment = var.environment
     ManagedBy   = "terraform"
   }

@@ -139,11 +139,11 @@ class ContainModeTests(SpokeAssumeRoleMixin, unittest.TestCase):
 
         self.assertEqual(result, {"processed": 1, "mode": "contain"})
         self.mock_sts.assume_role.assert_called_once_with(
-            RoleArn="arn:aws:iam::999988887777:role/killice-dev-spoke-remediation",
-            RoleSessionName="killice-orchestrator",
+            RoleArn="arn:aws:iam::999988887777:role/icekill-dev-spoke-remediation",
+            RoleSessionName="icekill-orchestrator",
         )
         self.mock_spoke_ssm.start_automation_execution.assert_called_once_with(
-            DocumentName="killice-dev-remediate-s3-8",
+            DocumentName="icekill-dev-remediate-s3-8",
             Parameters={"BucketName": ["my-bucket"]},
         )
         _, kwargs = self.mock_securityhub.batch_update_findings.call_args
@@ -159,7 +159,7 @@ class ContainModeTests(SpokeAssumeRoleMixin, unittest.TestCase):
             handler.lambda_handler(_event(finding), context=None)
 
         self.mock_spoke_ssm.start_automation_execution.assert_called_once_with(
-            DocumentName="killice-dev-remediate-ec2-2",
+            DocumentName="icekill-dev-remediate-ec2-2",
             Parameters={"GroupId": ["sg-0abc123"]},
         )
 
@@ -169,11 +169,11 @@ class ContainModeTests(SpokeAssumeRoleMixin, unittest.TestCase):
             handler.lambda_handler(_event(finding), context=None)
 
         self.mock_sts.assume_role.assert_called_once_with(
-            RoleArn="arn:aws:iam::555566667777:role/killice-prod-spoke-remediation",
-            RoleSessionName="killice-orchestrator",
+            RoleArn="arn:aws:iam::555566667777:role/icekill-prod-spoke-remediation",
+            RoleSessionName="icekill-orchestrator",
         )
         self.mock_spoke_ssm.start_automation_execution.assert_called_once_with(
-            DocumentName="killice-prod-remediate-s3-8",
+            DocumentName="icekill-prod-remediate-s3-8",
             Parameters={"BucketName": ["example-bucket-f3"]},
         )
 

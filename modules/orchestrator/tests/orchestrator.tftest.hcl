@@ -17,7 +17,7 @@ mock_provider "aws" {}
 override_resource {
   target = aws_iam_role.orchestrator
   values = {
-    arn = "arn:aws:iam::123456789012:role/killice-test-orchestrator"
+    arn = "arn:aws:iam::123456789012:role/icekill-test-orchestrator"
   }
 }
 
@@ -56,12 +56,12 @@ run "detect_mode_plans_with_expected_naming" {
   }
 
   assert {
-    condition     = aws_lambda_function.orchestrator.function_name == "killice-test-orchestrator"
-    error_message = "Lambda function name should follow the killice-<environment>-orchestrator convention"
+    condition     = aws_lambda_function.orchestrator.function_name == "icekill-test-orchestrator"
+    error_message = "Lambda function name should follow the icekill-<environment>-orchestrator convention"
   }
 
   assert {
-    condition     = aws_cloudwatch_log_group.orchestrator.name == "/aws/lambda/killice-test-orchestrator"
+    condition     = aws_cloudwatch_log_group.orchestrator.name == "/aws/lambda/icekill-test-orchestrator"
     error_message = "Log group name should match the Lambda function name"
   }
 
@@ -75,7 +75,7 @@ run "default_environment_is_dev" {
   command = plan
 
   assert {
-    condition     = aws_lambda_function.orchestrator.function_name == "killice-dev-orchestrator"
+    condition     = aws_lambda_function.orchestrator.function_name == "icekill-dev-orchestrator"
     error_message = "environment should default to dev when not set"
   }
 
@@ -118,8 +118,8 @@ run "assume_role_permission_scoped_to_spoke_role_name_pattern" {
   }
 
   assert {
-    condition     = strcontains(local.orchestrator_permissions_policy, "arn:aws:iam::*:role/killice-test-spoke-remediation")
-    error_message = "the policy should be scoped to the killice-<environment>-spoke-remediation role name, account ID wildcarded"
+    condition     = strcontains(local.orchestrator_permissions_policy, "arn:aws:iam::*:role/icekill-test-spoke-remediation")
+    error_message = "the policy should be scoped to the icekill-<environment>-spoke-remediation role name, account ID wildcarded"
   }
 
   assert {

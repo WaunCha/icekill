@@ -59,7 +59,7 @@ against a real (ideally throwaway) default security group:
 
 ```bash
 aws ssm start-automation-execution \
-  --document-name killice-dev-remediate-ec2-2 \
+  --document-name icekill-dev-remediate-ec2-2 \
   --parameters GroupId=sg-0123456789abcdef0
 ```
 

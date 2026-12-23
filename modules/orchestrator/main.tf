@@ -1,8 +1,8 @@
 locals {
-  name_prefix = "killice-${var.environment}"
+  name_prefix = "icekill-${var.environment}"
 
   common_tags = {
-    Project     = "killice"
+    Project     = "icekill"
     Environment = var.environment
     ManagedBy   = "terraform"
   }
@@ -48,7 +48,7 @@ locals {
   #
   # As of Phase 3 this grants sts:AssumeRole, not a direct
   # ssm:StartAutomationExecution: the orchestrator no longer invokes SSM
-  # in its own account, it assumes killice-<environment>-spoke-remediation
+  # in its own account, it assumes icekill-<environment>-spoke-remediation
   # in whichever account the finding actually came from (see
   # modules/spoke-remediation-role and docs/plan-phase3.md §4), then
   # calls StartAutomationExecution there using the assumed session. The
@@ -111,7 +111,7 @@ resource "aws_cloudwatch_log_group" "orchestrator" {
 
 resource "aws_lambda_function" "orchestrator" {
   function_name = "${local.name_prefix}-orchestrator"
-  description   = "KILLICE orchestrator: logs (detect) or invokes (contain) remediation for Security Hub findings (S3.8, EC2.2)."
+  description   = "ICEKILL orchestrator: logs (detect) or invokes (contain) remediation for Security Hub findings (S3.8, EC2.2)."
   role          = aws_iam_role.orchestrator.arn
   handler       = "handler.lambda_handler"
   runtime       = "python3.12"
@@ -126,7 +126,7 @@ resource "aws_lambda_function" "orchestrator" {
       REMEDIATION_MODE = var.remediation_mode
       LOG_LEVEL        = var.log_level
       # Read by handler.py to construct the spoke role ARN
-      # (arn:aws:iam::<AwsAccountId>:role/killice-<ENVIRONMENT>-spoke-remediation).
+      # (arn:aws:iam::<AwsAccountId>:role/icekill-<ENVIRONMENT>-spoke-remediation).
       # Must match the environment used to deploy every spoke role this
       # orchestrator might need to assume; see docs/plan-phase3.md §4.
       ENVIRONMENT = var.environment

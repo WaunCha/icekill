@@ -19,12 +19,12 @@ run "resources_follow_naming_convention" {
   }
 
   assert {
-    condition     = aws_ssm_document.s3_public_access.name == "killice-test-remediate-s3-8"
-    error_message = "SSM document name should follow the killice-<environment>-remediate-s3-8 convention"
+    condition     = aws_ssm_document.s3_public_access.name == "icekill-test-remediate-s3-8"
+    error_message = "SSM document name should follow the icekill-<environment>-remediate-s3-8 convention"
   }
 
   assert {
-    condition     = aws_iam_role.s3_public_access_automation.name == "killice-test-remediate-s3-8"
+    condition     = aws_iam_role.s3_public_access_automation.name == "icekill-test-remediate-s3-8"
     error_message = "IAM role name should match the document name"
   }
 }

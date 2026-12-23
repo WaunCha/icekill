@@ -27,7 +27,7 @@ Conflating any two of these would blur "who can trigger remediation" with
 
 ## The name is load-bearing
 
-The role's name (`killice-<environment>-spoke-remediation`) is not just a
+The role's name (`icekill-<environment>-spoke-remediation`) is not just a
 naming-convention nicety: `modules/orchestrator`'s `handler.py` derives
 this exact ARN at runtime from the finding's `AwsAccountId` and its own
 `environment`, rather than having it wired in explicitly (that wouldn't

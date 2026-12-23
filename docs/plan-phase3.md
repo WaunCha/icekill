@@ -48,7 +48,7 @@ flowchart TB
     subgraph Spoke["each member account (examples/multi-account/spoke)"]
         SPOKE[spoke-remediation-role<br/>trusts hub orchestrator role] --> DOCS[SSM Automation documents<br/>same two modules as before]
     end
-    L -->|"sts:AssumeRole into\nkillice-&lt;env&gt;-spoke-remediation"| SPOKE
+    L -->|"sts:AssumeRole into\nicekill-&lt;env&gt;-spoke-remediation"| SPOKE
     L -.detect mode: log only, no assume-role.-> CW[CloudWatch Logs]
 ```
 
@@ -67,8 +67,8 @@ member account joins. Phase 3 replaces explicit wiring with a naming
 convention the orchestrator derives at runtime from data already in the
 finding and its own `environment`:
 
-- Spoke role ARN: `arn:aws:iam::<AwsAccountId>:role/killice-<environment>-spoke-remediation`
-- Document name: `killice-<environment>-remediate-<control-suffix>`, where
+- Spoke role ARN: `arn:aws:iam::<AwsAccountId>:role/icekill-<environment>-spoke-remediation`
+- Document name: `icekill-<environment>-remediate-<control-suffix>`, where
   the suffix comes from a small explicit dict (`CONTROL_DOCUMENT_SUFFIXES`
   in `handler.py`), not a generic string transform, so adding a control
   with an unexpected format doesn't silently produce a wrong name.
@@ -78,7 +78,7 @@ finding and its own `environment`:
 data was needed to make this work.
 
 The orchestrator's own IAM permission changes to match: `sts:AssumeRole`
-scoped to `arn:aws:iam::*:role/killice-<environment>-spoke-remediation`
+scoped to `arn:aws:iam::*:role/icekill-<environment>-spoke-remediation`
 (account ID wildcarded, since it's unknowable in advance for an org-wide
 pipeline; the role *name* stays fully specific, which is the actual
 security boundary here) instead of Phase 2's direct

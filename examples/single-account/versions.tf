@@ -15,7 +15,7 @@ terraform {
   #
   # backend "s3" {
   #   bucket       = "your-terraform-state-bucket"
-  #   key          = "killice/single-account/terraform.tfstate"
+  #   key          = "icekill/single-account/terraform.tfstate"
   #   region       = "us-east-1"
   #   encrypt      = true
   #   use_lockfile = true

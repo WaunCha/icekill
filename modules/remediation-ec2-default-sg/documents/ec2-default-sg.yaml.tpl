@@ -1,5 +1,5 @@
 description: |-
-  KILLICE remediation for Security Hub control EC2.2 (the VPC default
+  ICEKILL remediation for Security Hub control EC2.2 (the VPC default
   security group should not allow inbound or outbound traffic). Reads the
   security group's current rules, then revokes every ingress and egress
   rule found. Written and deployed in Phase 1 but not invoked by anything;

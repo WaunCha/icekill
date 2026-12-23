@@ -5,7 +5,7 @@ the incoming Security Hub finding and, depending on `remediation_mode`:
 
 - `detect`: logs the action it would take, marks the finding `NOTIFIED`.
   Never mutates anything, never assumes a role.
-- `contain`: assumes `killice-<environment>-spoke-remediation` in the
+- `contain`: assumes `icekill-<environment>-spoke-remediation` in the
   finding's own account (its `AwsAccountId`, which may or may not be
   this Lambda's own account) and invokes the matching SSM Automation
   document there for real (`modules/remediation-s3-public-access` for
@@ -61,7 +61,7 @@ Terraform every time a new member account joins.
 ## IAM
 
 `securityhub:BatchUpdateFindings` and its own log group, always.
-`sts:AssumeRole`, scoped to `arn:aws:iam::*:role/killice-<environment>-spoke-remediation`
+`sts:AssumeRole`, scoped to `arn:aws:iam::*:role/icekill-<environment>-spoke-remediation`
 (account ID wildcarded, since it's unknowable in advance for an org-wide
 pipeline; the role *name* is not wildcarded, which is the actual security
 boundary), only when `remediation_mode` isn't `detect`: a `detect`-only

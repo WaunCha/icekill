@@ -19,12 +19,12 @@ run "resources_follow_naming_convention" {
   }
 
   assert {
-    condition     = aws_ssm_document.ec2_default_sg.name == "killice-test-remediate-ec2-2"
-    error_message = "SSM document name should follow the killice-<environment>-remediate-ec2-2 convention"
+    condition     = aws_ssm_document.ec2_default_sg.name == "icekill-test-remediate-ec2-2"
+    error_message = "SSM document name should follow the icekill-<environment>-remediate-ec2-2 convention"
   }
 
   assert {
-    condition     = aws_iam_role.ec2_default_sg_automation.name == "killice-test-remediate-ec2-2"
+    condition     = aws_iam_role.ec2_default_sg_automation.name == "icekill-test-remediate-ec2-2"
     error_message = "IAM role name should match the document name"
   }
 }

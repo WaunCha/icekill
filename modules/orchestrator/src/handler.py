@@ -1,4 +1,4 @@
-"""KILLICE orchestrator.
+"""ICEKILL orchestrator.
 
 Consumes Security Hub finding-import events (delivered via EventBridge)
 for the S3.8 and EC2.2 controls, from any account in the organization
@@ -7,7 +7,7 @@ once Security Hub's delegated-administrator aggregation is configured
 
 - detect: logs the action that would be taken, marks the finding
   NOTIFIED. Never mutates anything, never assumes a role.
-- contain: assumes killice-<ENVIRONMENT>-spoke-remediation in the
+- contain: assumes icekill-<ENVIRONMENT>-spoke-remediation in the
   finding's own account (AwsAccountId, not necessarily this Lambda's own
   account) and invokes the matching SSM Automation document there for
   real. On success, marks the finding RESOLVED. On failure (the assume
@@ -47,7 +47,7 @@ CONTROL_ACTIONS: dict[str, str] = {
 }
 
 # Maps a control ID to the suffix in its SSM Automation document's name
-# (killice-<environment>-remediate-<suffix>). An explicit dict rather
+# (icekill-<environment>-remediate-<suffix>). An explicit dict rather
 # than a generic string transform of control_id, so a future control
 # with an unexpected format can't silently produce a wrong document
 # name; see modules/remediation-s3-public-access and
@@ -144,7 +144,7 @@ def _spoke_role_arn(account_id: str, environment: str) -> str:
     and docs/plan-phase3.md §4: the role name is load-bearing and must
     stay in sync with that module's aws_iam_role.spoke_remediation.name.
     """
-    return f"arn:aws:iam::{account_id}:role/killice-{environment}-spoke-remediation"
+    return f"arn:aws:iam::{account_id}:role/icekill-{environment}-spoke-remediation"
 
 
 def _invoke_containment(
@@ -169,7 +169,7 @@ def _invoke_containment(
         logger.warning(json.dumps(record))
         return None
 
-    document_name = f"killice-{environment}-remediate-{suffix}"
+    document_name = f"icekill-{environment}-remediate-{suffix}"
     role_arn = _spoke_role_arn(account_id, environment)
 
     # Deliberately broad: assuming the spoke role (wrong account, role
@@ -208,7 +208,7 @@ def _assume_spoke_ssm_client(role_arn: str):
     """
     credentials = sts.assume_role(
         RoleArn=role_arn,
-        RoleSessionName="killice-orchestrator",
+        RoleSessionName="icekill-orchestrator",
     )["Credentials"]
 
     session = boto3.Session(
@@ -260,7 +260,7 @@ def _update_workflow_status(processed: list[dict[str, str | None]], log_stream: 
         groups.setdefault(key, []).append(item)
 
     for (product_arn, status), items in groups.items():
-        note_text = f"KILLICE orchestrator: {status.lower()}. See CloudWatch log stream {log_stream}."
+        note_text = f"ICEKILL orchestrator: {status.lower()}. See CloudWatch log stream {log_stream}."
 
         for start in range(0, len(items), MAX_BATCH_SIZE):
             batch = items[start : start + MAX_BATCH_SIZE]
@@ -274,5 +274,5 @@ def _update_workflow_status(processed: list[dict[str, str | None]], log_stream: 
             securityhub.batch_update_findings(
                 FindingIdentifiers=identifiers,
                 Workflow={"Status": status},
-                Note={"Text": note_text, "UpdatedBy": "killice-orchestrator"},
+                Note={"Text": note_text, "UpdatedBy": "icekill-orchestrator"},
             )

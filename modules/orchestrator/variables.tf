@@ -10,7 +10,7 @@ variable "environment" {
 }
 
 variable "remediation_mode" {
-  description = "Controls whether the orchestrator acts on findings. detect: log only, never mutate or assume a spoke role. contain: assumes killice-<environment>-spoke-remediation in the finding's own account and invokes the matching SSM Automation document there for real. auto: reserved for a later phase; still logs \"not implemented\" and performs no mutation."
+  description = "Controls whether the orchestrator acts on findings. detect: log only, never mutate or assume a spoke role. contain: assumes icekill-<environment>-spoke-remediation in the finding's own account and invokes the matching SSM Automation document there for real. auto: reserved for a later phase; still logs \"not implemented\" and performs no mutation."
   type        = string
   default     = "detect"
 

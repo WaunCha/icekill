@@ -12,8 +12,8 @@ mock_provider "aws" {}
 
 variables {
   environment              = "test"
-  orchestrator_lambda_arn  = "arn:aws:lambda:us-east-1:123456789012:function:killice-test-orchestrator"
-  orchestrator_lambda_name = "killice-test-orchestrator"
+  orchestrator_lambda_arn  = "arn:aws:lambda:us-east-1:123456789012:function:icekill-test-orchestrator"
+  orchestrator_lambda_name = "icekill-test-orchestrator"
 }
 
 run "rejects_malformed_orchestrator_lambda_arn" {
@@ -32,8 +32,8 @@ run "rule_follows_naming_convention" {
   command = plan
 
   assert {
-    condition     = aws_cloudwatch_event_rule.security_hub_findings.name == "killice-test-detect-security-hub"
-    error_message = "Event rule name should follow the killice-<environment>-detect-security-hub convention"
+    condition     = aws_cloudwatch_event_rule.security_hub_findings.name == "icekill-test-detect-security-hub"
+    error_message = "Event rule name should follow the icekill-<environment>-detect-security-hub convention"
   }
 }
 
@@ -75,7 +75,7 @@ run "lambda_permission_scoped_to_this_rule_and_eventbridge_only" {
   command = plan
 
   assert {
-    condition     = aws_lambda_permission.allow_eventbridge.function_name == "killice-test-orchestrator"
+    condition     = aws_lambda_permission.allow_eventbridge.function_name == "icekill-test-orchestrator"
     error_message = "Lambda permission should target the orchestrator function name passed in, not a hardcoded value"
   }
 

@@ -3,10 +3,10 @@ data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
 locals {
-  name_prefix = "killice-${var.environment}"
+  name_prefix = "icekill-${var.environment}"
 
   common_tags = {
-    Project     = "killice"
+    Project     = "icekill"
     Environment = var.environment
     ManagedBy   = "terraform"
   }

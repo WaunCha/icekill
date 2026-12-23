@@ -23,10 +23,10 @@ cd examples/multi-account/spoke
 terraform init
 terraform plan \
   -var="region=us-east-1" \
-  -var="hub_orchestrator_role_arn=arn:aws:iam::<hub-account-id>:role/killice-dev-orchestrator"
+  -var="hub_orchestrator_role_arn=arn:aws:iam::<hub-account-id>:role/icekill-dev-orchestrator"
 terraform apply \
   -var="region=us-east-1" \
-  -var="hub_orchestrator_role_arn=arn:aws:iam::<hub-account-id>:role/killice-dev-orchestrator"
+  -var="hub_orchestrator_role_arn=arn:aws:iam::<hub-account-id>:role/icekill-dev-orchestrator"
 ```
 
 `environment` must match the value used for the hub deployment: the

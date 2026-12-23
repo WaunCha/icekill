@@ -5,7 +5,7 @@ The composition: wires `modules/detection`, `modules/orchestrator`,
 and `modules/spoke-remediation-role` together into a single deployable
 stack for one AWS account, acting as its own hub and spoke. This is both
 the reference deployment and the example a reader would `terraform init`
-to try KILLICE. For the actual multi-account topology, see
+to try ICEKILL. For the actual multi-account topology, see
 `examples/multi-account`. Full contract:
 [docs/plan-phase1.md](../../docs/plan-phase1.md) §4.5,
 [docs/plan-phase2.md](../../docs/plan-phase2.md),

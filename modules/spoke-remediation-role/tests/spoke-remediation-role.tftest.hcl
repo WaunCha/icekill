@@ -7,9 +7,9 @@ mock_provider "aws" {}
 
 variables {
   environment               = "test"
-  hub_orchestrator_role_arn = "arn:aws:iam::111111111111:role/killice-test-orchestrator"
+  hub_orchestrator_role_arn = "arn:aws:iam::111111111111:role/icekill-test-orchestrator"
   automation_document_arns = [
-    "arn:aws:ssm:us-east-1:222222222222:document/killice-test-remediate-s3-8",
+    "arn:aws:ssm:us-east-1:222222222222:document/icekill-test-remediate-s3-8",
   ]
 }
 
@@ -41,8 +41,8 @@ run "role_name_matches_the_convention_orchestrator_relies_on" {
   command = plan
 
   assert {
-    condition     = aws_iam_role.spoke_remediation.name == "killice-test-spoke-remediation"
-    error_message = "role name must be killice-<environment>-spoke-remediation: handler.py derives this exact name at runtime"
+    condition     = aws_iam_role.spoke_remediation.name == "icekill-test-spoke-remediation"
+    error_message = "role name must be icekill-<environment>-spoke-remediation: handler.py derives this exact name at runtime"
   }
 }
 
@@ -50,7 +50,7 @@ run "trust_policy_names_only_the_hub_orchestrator_role" {
   command = plan
 
   assert {
-    condition     = strcontains(local.assume_role_policy, "arn:aws:iam::111111111111:role/killice-test-orchestrator")
+    condition     = strcontains(local.assume_role_policy, "arn:aws:iam::111111111111:role/icekill-test-orchestrator")
     error_message = "trust policy must reference the specific hub_orchestrator_role_arn passed in"
   }
 
@@ -69,7 +69,7 @@ run "permissions_scoped_to_provided_document_arns_only" {
   }
 
   assert {
-    condition     = strcontains(local.permissions_policy, "killice-test-remediate-s3-8")
+    condition     = strcontains(local.permissions_policy, "icekill-test-remediate-s3-8")
     error_message = "policy should reference the specific document ARN passed in, not a wildcard"
   }
 

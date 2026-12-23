@@ -53,7 +53,7 @@ against a real (ideally throwaway) bucket:
 
 ```bash
 aws ssm start-automation-execution \
-  --document-name killice-dev-remediate-s3-8 \
+  --document-name icekill-dev-remediate-s3-8 \
   --parameters BucketName=your-test-bucket
 ```
 

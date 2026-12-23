@@ -21,7 +21,7 @@ per-account detection wiring needed.
 Same orchestrator as `examples/single-account`, minus any local
 remediation modules: a dedicated hub account isn't expected to run the
 kind of workloads S3.8/EC2.2 apply to. In `contain` mode, the
-orchestrator assumes `killice-<environment>-spoke-remediation` in
+orchestrator assumes `icekill-<environment>-spoke-remediation` in
 whichever account a finding's `AwsAccountId` names, which must be
 deployed there via `examples/multi-account/spoke`.
 

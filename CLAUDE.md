@@ -6,7 +6,7 @@ stop and ask rather than proceeding.
 
 ## What this is
 
-KILLICE is a multi-account AWS incident response toolkit, built as a public
+ICEKILL is a multi-account AWS incident response toolkit, built as a public
 portfolio repo: README and docs quality matter as much as the code. The
 pipeline shape is:
 
@@ -37,7 +37,7 @@ Follows the standard Terraform progression: resource -> resource module ->
 composition. Environments and reusable modules are kept separate.
 
 ```
-killice/
+icekill/
 ├── CLAUDE.md
 ├── README.md                          # public-facing narrative
 ├── Taskfile.yml                       # task runner, see "Windows constraints" below
@@ -84,23 +84,23 @@ directory, not a new resource bolted onto an existing module.
   not `mode`, `control_ids`, `retention_days`.
 - **AWS resource *names*** (the `name`/`function_name`/`role_name` argument
   a human sees in the console, as opposed to the Terraform label): prefix
-  with `killice-${var.environment}-`, e.g. `killice-dev-orchestrator`,
-  `killice-dev-detect-security-hub`. Every module that creates a named AWS
+  with `icekill-${var.environment}-`, e.g. `icekill-dev-orchestrator`,
+  `icekill-dev-detect-security-hub`. Every module that creates a named AWS
   resource takes `environment` as an input variable. Don't hardcode `dev`
   or `prod` inside a module.
-- **`killice-<environment>-spoke-remediation` is load-bearing, not just
+- **`icekill-<environment>-spoke-remediation` is load-bearing, not just
   a convention.** `modules/orchestrator`'s `handler.py` derives this
   exact role name at runtime (see "`remediation_mode` contract" below) to
   decide what to assume into; it is never passed in as a variable.
   Renaming `modules/spoke-remediation-role`'s role, or changing how
   `handler.py` builds that name, breaks the other silently until the
   next `contain` mode invocation fails. Same logic applies to
-  `killice-<environment>-remediate-<suffix>` document names via
+  `icekill-<environment>-remediate-<suffix>` document names via
   `CONTROL_DOCUMENT_SUFFIXES` in `handler.py`.
 - **Files:** standard `main.tf` / `variables.tf` / `outputs.tf` / `versions.tf`
   split, even in small modules. Don't collapse everything into one file.
 - **Tags:** every taggable resource gets at minimum
-  `Project = "killice"`, `Environment = var.environment`,
+  `Project = "icekill"`, `Environment = var.environment`,
   `ManagedBy = "terraform"`. Apply via a `locals.common_tags` map merged
   into each resource's `tags`, not copy-pasted per resource.
 
@@ -161,7 +161,7 @@ propose must work in PowerShell as given, or be wrapped through Task.
 
 ```hcl
 variable "remediation_mode" {
-  description = "Controls whether the orchestrator acts on findings. detect: log only, never mutate or assume a spoke role. contain: assumes killice-<environment>-spoke-remediation in the finding's own account and invokes the matching SSM Automation document there for real. auto: reserved for a later phase."
+  description = "Controls whether the orchestrator acts on findings. detect: log only, never mutate or assume a spoke role. contain: assumes icekill-<environment>-spoke-remediation in the finding's own account and invokes the matching SSM Automation document there for real. auto: reserved for a later phase."
   type        = string
   default     = "detect"
 
@@ -178,7 +178,7 @@ variable "remediation_mode" {
   deliberately opts into `contain`.
 - `contain` mode is real as of Phase 2, and cross-account as of Phase 3:
   the orchestrator reads the finding's `AwsAccountId` (which may or may
-  not be its own account), assumes `killice-<environment>-spoke-remediation`
+  not be its own account), assumes `icekill-<environment>-spoke-remediation`
   there, and calls `ssm:StartAutomationExecution` on that account's local
   document for the finding's control. No variable maps controls to
   documents or accounts to roles: both are derived at runtime from a
@@ -274,8 +274,8 @@ stop and ask. Don't build a "just in case" placeholder module for them.
 - Module directory boundaries once implementation is approved and merged
 - The decision that `auto` mode stays an unimplemented placeholder
 - The naming-convention-over-explicit-wiring design for cross-account
-  remediation (`killice-<environment>-spoke-remediation`,
-  `killice-<environment>-remediate-<suffix>`); see "Naming conventions"
+  remediation (`icekill-<environment>-spoke-remediation`,
+  `icekill-<environment>-remediate-<suffix>`); see "Naming conventions"
   above for why renaming either breaks things silently
 - The hand-rolled assume-role model over SSM's native cross-account
   execution feature (see `docs/plan-phase3.md` §2)

@@ -28,7 +28,7 @@ module "orchestrator" {
 }
 
 # This account acting as its own spoke: the orchestrator's contain mode
-# always assumes killice-<environment>-spoke-remediation in the finding's
+# always assumes icekill-<environment>-spoke-remediation in the finding's
 # own account, even when that account is this one. Self-trusting (its
 # hub_orchestrator_role_arn is this same deployment's orchestrator role)
 # proves the hub/spoke code path works without a real second account.
